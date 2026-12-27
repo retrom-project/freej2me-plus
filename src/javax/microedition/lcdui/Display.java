@@ -114,7 +114,11 @@ public class Display
 			 * so let's do it right before any events.
 			 */
 			call = setCurrentRequest.getAndSet(null);
-			if(call != null) { call.run(); }
+			if(call != null)
+			{
+				try { call.run(); }
+				catch (Throwable t) { t.printStackTrace(); }
+			}
 
 			Runnable pendingPaint = null;
 			Runnable pendingSerial = null;
@@ -147,13 +151,22 @@ public class Display
 				Runnable inputTask = inputProcessingQueue.poll();
 				if (inputTask != null)
 				{
-					inputTask.run();
+					try { inputTask.run(); }
+					catch (Throwable t) { t.printStackTrace(); }
 				}
 			}
 
 			// Service paints, then serial calls
-			if (pendingPaint != null) { pendingPaint.run(); }
-			if (pendingSerial != null) { pendingSerial.run(); }
+			if (pendingPaint != null)
+			{
+				try { pendingPaint.run(); }
+				catch (Throwable t) { t.printStackTrace(); }
+			}
+			if (pendingSerial != null)
+			{
+				try { pendingSerial.run(); }
+				catch (Throwable t) { t.printStackTrace(); }
+			}
 		}
 	}
 
@@ -293,11 +306,13 @@ public class Display
 		if (prev == next) { return; }
 		if (next instanceof Alert) { ((Alert) next).setNextScreen(afterAlert != null ? afterAlert : prev); }
 		current = next;
+		if (prev instanceof Canvas) { ((Canvas) prev).clearPendingRepaint(); }
 		try
 		{
 			if (prev instanceof Canvas) { ((Canvas) prev).hideNotify(); }
 		}
 		catch (Exception e) { e.printStackTrace(); }
+		if (prev != null && next instanceof Canvas) { next.clearBackbuffer(); }
 		try
 		{
 			if (next instanceof Canvas) { ((Canvas) next).showNotify(); }
@@ -305,7 +320,11 @@ public class Display
 		catch (Exception e) { e.printStackTrace(); }
 		try
 		{
-			if (next instanceof Canvas) { ((Canvas) next).repaint(0, 0, next.getWidth(), next.getHeight()); }
+			if (next instanceof Canvas)
+			{
+				((Canvas) next).clearPendingRepaint();
+				((Canvas) next).repaint(0, 0, next.getWidth(), next.getHeight());
+			}
 			else { next.notifySetCurrent(); }
 		}
 		catch (Exception e) { e.printStackTrace(); }

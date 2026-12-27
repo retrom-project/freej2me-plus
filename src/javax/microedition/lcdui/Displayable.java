@@ -117,9 +117,11 @@ public abstract class Displayable
 	{
 		if(!isShown()) { return; }
 
-		// LCDUI should work independently of the current graphics translation, so translate back to 0,0 before any drawing and restore at the end
+		// LCDUI should work independently of the current graphics translation and clip,
+		// so reset both before drawing and restore translation at the end.
 		int restoreX = graphics.getTranslateX(), restoreY = graphics.getTranslateY();
 		graphics.translate(-restoreX, -restoreY);
+		graphics.setClip(0, 0, width, height);
 
 		// Draw Background:
 		graphics.setColor(Mobile.lcduiBGColor);
@@ -133,7 +135,7 @@ public abstract class Displayable
 
 		int xPadding = Font.getDefaultFont().getHeight()/5;
 
-		int commandsBarHeight = titleHeight - titlePadding;
+		int commandsBarHeight = titleHeight;
 
 		int contentHeight = height - titleHeight - commandsBarHeight - 2;
 		
@@ -212,6 +214,7 @@ public abstract class Displayable
 			Command itemCommand = null;
 			if (this instanceof Form) { itemCommand = ((Form)this).getItemCommand(); }
 
+			int cmdTextY = height - commandsBarHeight + (titlePadding + 1) / 2;
 			graphics.setColor(Mobile.lcduiTextColor);
 			switch(commands.size())
 			{
@@ -222,36 +225,36 @@ public abstract class Displayable
 
 					textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(commands.get(0).getLabel()))/2;
 					xPos = (width / 4) - textCenter;
-					graphics.drawString(commands.get(0).getLabel(), xPos, height-commandsBarHeight+titlePadding, Graphics.LEFT);
+					graphics.drawString(commands.get(0).getLabel(), xPos, cmdTextY, Graphics.LEFT);
 					if (status != null)
 					{
 						textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(status))/2;
 						xPos = (3* width / 4) - textCenter;
-						graphics.drawString(status, xPos, height-commandsBarHeight+titlePadding, Graphics.LEFT);
+						graphics.drawString(status, xPos, cmdTextY, Graphics.LEFT);
 					}
 					
 					break;
 				case 2:
 					
-					graphics.drawLine(3 * width / 4, height-commandsBarHeight+titlePadding, 4 * width / 6, height);
+					graphics.drawLine(3 * width / 4, height-commandsBarHeight, 4 * width / 6, height);
 
-					graphics.drawLine(width/4, height-commandsBarHeight+titlePadding, width/3, height);
+					graphics.drawLine(width/4, height-commandsBarHeight, width/3, height);
 
-					graphics.drawString(commands.get(0).getLabel(), xPadding, height-commandsBarHeight+titlePadding, Graphics.LEFT);
-					graphics.drawString(commands.get(1).getLabel(), width-xPadding, height-commandsBarHeight+titlePadding, Graphics.RIGHT);
+					graphics.drawString(commands.get(0).getLabel(), xPadding, cmdTextY, Graphics.LEFT);
+					graphics.drawString(commands.get(1).getLabel(), width-xPadding, cmdTextY, Graphics.RIGHT);
 
 					if (status != null && itemCommand == null)
 					{
-						graphics.drawString(status, width/2, height-commandsBarHeight+titlePadding, Graphics.HCENTER);
+						graphics.drawString(status, width/2, cmdTextY, Graphics.HCENTER);
 					}
 					break;
 				default:
-					graphics.drawString("Options", xPadding, height-commandsBarHeight+titlePadding, Graphics.LEFT);
+					graphics.drawString("Options", xPadding, cmdTextY, Graphics.LEFT);
 			}
 
 			if (itemCommand != null) 
 			{
-				graphics.drawString(itemCommand.getLabel(), width/2, height-commandsBarHeight+titlePadding, Graphics.HCENTER);
+				graphics.drawString(itemCommand.getLabel(), width/2, cmdTextY, Graphics.HCENTER);
 			}
 		}
 
@@ -279,12 +282,22 @@ public abstract class Displayable
 		if(commands.size()>2 && !listCommands)
 		{
 			listCommands = true;
+			if (this instanceof Canvas) { ((Canvas) this).clearPendingRepaint(); }
 			_invalidate();
 		}
 		else if(commands.size()>2 && listCommands) 
 		{
-			doCommand(currentCommand);
 			listCommands = false;
+			if (this instanceof Canvas)
+			{
+				((Canvas) this).clearPendingRepaint();
+				clearBackbuffer();
+			}
+			doCommand(currentCommand);
+			if (this instanceof Canvas && isShown() && !listCommands)
+			{
+				((Canvas) this).repaint(0, 0, width, height);
+			}
 		}
 		else if(commands.size()>0 && commands.size()<=2)
 		{
@@ -310,6 +323,24 @@ public abstract class Displayable
 					currentCommand = 0;
 					return; 
 				}
+			}
+		}
+	}
+
+	void clearBackbuffer()
+	{
+		if (platformImage == null) { return; }
+		int[] pixels = platformImage.getDataBuffer();
+		if (pixels != null)
+		{
+			int bg = 0xFF000000 | (Mobile.lcduiBGColor & 0xFFFFFF);
+			if (graphics != null)
+			{
+				synchronized (graphics) { java.util.Arrays.fill(pixels, bg); }
+			}
+			else
+			{
+				java.util.Arrays.fill(pixels, bg);
 			}
 		}
 	}

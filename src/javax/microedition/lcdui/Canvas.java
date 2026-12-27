@@ -262,11 +262,25 @@ public abstract class Canvas extends Displayable
 		}
 	}
 
+	void clearPendingRepaint()
+	{
+		synchronized (paintLock)
+		{
+			needsRepaint = false;
+			paintLock.notifyAll();
+		}
+	}
+
 	public void repaintRequest()
 	{
 		// These can be called from another thread, at any time (even if the canvas is no longer visible),
-		// so ignore any repaints in cases where it isn't visible
-		if (!isShown() || listCommands) { return; }
+		// so ignore any repaints in cases where it isn't visible — but clear needsRepaint and wake
+		// any serviceRepaints() waiter so future repaints after returning to this Canvas are not lost.
+		if (!isShown() || listCommands)
+		{
+			clearPendingRepaint();
+			return;
+		}
 
 		int renderX, renderY, renderW, renderH;
 
@@ -340,12 +354,15 @@ public abstract class Canvas extends Displayable
 
 		synchronized (paintLock)
 		{
-			// Block caller thread until the event thread clears the paint flag
-			while (needsRepaint)
+			// Block caller thread until the event thread clears the paint flag or the canvas is hidden
+			while (needsRepaint && isShown() && !listCommands)
 			{
 				try { paintLock.wait(); }
 				catch (InterruptedException ignored)
-					{ Thread.currentThread().interrupt(); }
+				{
+					Thread.currentThread().interrupt();
+					break;
+				}
 			}
 		}
 	}
