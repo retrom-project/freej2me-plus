@@ -1,5 +1,7 @@
 package org.recompile.mobile;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Vector;
 
 import javax.microedition.media.Control;
@@ -11,6 +13,10 @@ import javax.microedition.media.control.ToneControl;
 
 /** Lightweight MIDP player that avoids loading desktop Java Sound on miniJVM. */
 public final class MiniJvmPlatformPlayer implements Player {
+    private static final Object WATCHER_LOCK = new Object();
+    private static final List<MiniJvmPlatformPlayer> WATCHED_PLAYERS = new ArrayList<MiniJvmPlatformPlayer>();
+    private static boolean watcherStarted = false;
+
     private MiniJvmAudioBackend.Handle handle;
     private int loopCount = 1;
     private final ToneControl toneControl = new ToneControl() {
@@ -31,11 +37,17 @@ public final class MiniJvmPlatformPlayer implements Player {
 
     public synchronized void addPlayerListener(PlayerListener listener) {
         requireOpen();
-        if (listener != null && !listeners.contains(listener)) listeners.addElement(listener);
+        if (listener != null && !listeners.contains(listener)) {
+            listeners.addElement(listener);
+            if (state == Player.STARTED && loopCount >= 0) {
+                registerWatcher(this);
+            }
+        }
     }
 
     public synchronized void close() {
         if (state == Player.CLOSED) return;
+        unregisterWatcher(this);
         handle.close();
         state = Player.CLOSED;
         notifyListeners(PlayerListener.CLOSED, null);
@@ -44,7 +56,11 @@ public final class MiniJvmPlatformPlayer implements Player {
 
     public synchronized void deallocate() {
         requireOpen();
-        if (state == Player.STARTED) handle.stop();
+        syncPlaybackState();
+        if (state == Player.STARTED) {
+            unregisterWatcher(this);
+            handle.stop();
+        }
         if (state >= Player.PREFETCHED) state = Player.REALIZED;
     }
 
@@ -62,11 +78,15 @@ public final class MiniJvmPlatformPlayer implements Player {
 
     public synchronized long getMediaTime() {
         requireOpen();
+        syncPlaybackState();
         return state >= Player.PREFETCHED ? handle.getMediaTime() : Player.TIME_UNKNOWN;
     }
 
     public TimeBase getTimeBase() { return null; }
-    public synchronized int getState() { return state; }
+    public synchronized int getState() {
+        syncPlaybackState();
+        return state;
+    }
 
     public synchronized void prefetch() {
         requireOpen();
@@ -82,10 +102,12 @@ public final class MiniJvmPlatformPlayer implements Player {
     public synchronized void removePlayerListener(PlayerListener listener) {
         requireOpen();
         listeners.removeElement(listener);
+        if (listeners.isEmpty()) unregisterWatcher(this);
     }
 
     public synchronized void setLoopCount(int count) {
         requireOpen();
+        syncPlaybackState();
         if (count == 0 || state == Player.STARTED) throw new IllegalStateException("Invalid loop count state");
         handle.setLoopCount(count);
         loopCount = count;
@@ -93,6 +115,7 @@ public final class MiniJvmPlatformPlayer implements Player {
 
     public synchronized long setMediaTime(long now) {
         requireOpen();
+        syncPlaybackState();
         if (state == Player.UNREALIZED) throw new IllegalStateException("Player is not realized");
         return handle.setMediaTime(now);
     }
@@ -101,18 +124,24 @@ public final class MiniJvmPlatformPlayer implements Player {
 
     public synchronized void start() {
         requireOpen();
+        syncPlaybackState();
         if (state == Player.UNREALIZED) realize();
         if (state == Player.REALIZED) prefetch();
         if (state == Player.PREFETCHED) {
             handle.start();
             state = Player.STARTED;
+            if (loopCount >= 0 && !listeners.isEmpty()) {
+                registerWatcher(this);
+            }
             notifyListeners(PlayerListener.STARTED, Long.valueOf(handle.getMediaTime()));
         }
     }
 
     public synchronized void stop() {
         requireOpen();
+        syncPlaybackState();
         if (state == Player.STARTED) {
+            unregisterWatcher(this);
             handle.stop();
             state = Player.PREFETCHED;
             notifyListeners(PlayerListener.STOPPED, Long.valueOf(handle.getMediaTime()));
@@ -132,6 +161,7 @@ public final class MiniJvmPlatformPlayer implements Player {
 
     private synchronized void replaceTone(byte[] sequence) {
         requireOpen();
+        syncPlaybackState();
         if (state == Player.PREFETCHED || state == Player.STARTED) throw new IllegalStateException("Tone player is prefetched");
         byte[] midi = MiniJvmToneSequence.toMidi(sequence);
         try {
@@ -141,6 +171,59 @@ public final class MiniJvmPlatformPlayer implements Player {
             handle.close();
             handle = replacement;
         } catch (Exception error) { throw new IllegalArgumentException("Cannot replace tone: " + error); }
+    }
+
+    private void syncPlaybackState() {
+        if (state != Player.STARTED) return;
+        if (handle.isRunning()) return;
+        state = Player.PREFETCHED;
+        unregisterWatcher(this);
+        notifyListeners(PlayerListener.END_OF_MEDIA, Long.valueOf(handle.getMediaTime()));
+    }
+
+    private static void registerWatcher(MiniJvmPlatformPlayer player) {
+        synchronized (WATCHER_LOCK) {
+            if (!WATCHED_PLAYERS.contains(player)) {
+                WATCHED_PLAYERS.add(player);
+            }
+            if (!watcherStarted) {
+                watcherStarted = true;
+                Thread thread = new Thread(new Runnable() {
+                    public void run() { watchEndOfMediaLoop(); }
+                }, "j2me-audio-eom");
+                thread.setDaemon(true);
+                thread.start();
+            }
+            WATCHER_LOCK.notifyAll();
+        }
+    }
+
+    private static void unregisterWatcher(MiniJvmPlatformPlayer player) {
+        synchronized (WATCHER_LOCK) {
+            WATCHED_PLAYERS.remove(player);
+        }
+    }
+
+    private static void watchEndOfMediaLoop() {
+        while (true) {
+            MiniJvmPlatformPlayer[] snapshot;
+            synchronized (WATCHER_LOCK) {
+                while (WATCHED_PLAYERS.isEmpty()) {
+                    try { WATCHER_LOCK.wait(); }
+                    catch (InterruptedException ignored) { return; }
+                }
+                snapshot = WATCHED_PLAYERS.toArray(new MiniJvmPlatformPlayer[WATCHED_PLAYERS.size()]);
+            }
+            for (int i = 0; i < snapshot.length; i++) {
+                try {
+                    synchronized (snapshot[i]) {
+                        snapshot[i].syncPlaybackState();
+                    }
+                } catch (Throwable ignored) { }
+            }
+            try { Thread.sleep(50L); }
+            catch (InterruptedException ignored) { return; }
+        }
     }
 
     private void requireOpen() {

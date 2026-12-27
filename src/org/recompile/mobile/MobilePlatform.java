@@ -450,7 +450,7 @@ public class MobilePlatform
 				mask = 0;
 		}
 		if(pressed) { vodafoneKeyState |= mask; }
-		else { vodafoneKeyState ^= mask; }
+		else { vodafoneKeyState &= ~mask; }
 	}
 
 	// For a reference of these shift values, look into com.nttdocomo.ui.Display
@@ -560,7 +560,7 @@ public class MobilePlatform
 			{
 				((com.nttdocomo.ui.Canvas)com.nttdocomo.ui.Display.getCurrent()).processEvent(com.nttdocomo.ui.Display.KEY_RELEASED_EVENT, eventKey);
 			}
-			doJaKeyState ^= mask;
+			doJaKeyState &= ~mask;
 		}
 	}
 

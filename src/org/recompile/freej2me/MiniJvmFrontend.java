@@ -17,7 +17,9 @@ import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
 import java.awt.event.MouseMotionListener;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import org.recompile.mobile.Mobile;
 import org.recompile.mobile.MobilePlatform;
@@ -215,6 +217,14 @@ public final class MiniJvmFrontend
 		{
 			platform.resizeLCD(Mobile.lcdWidth, Mobile.lcdHeight);
 		}
+		if (lcd != null && (lcd.getWidth() != Mobile.lcdWidth || lcd.getHeight() != Mobile.lcdHeight))
+		{
+			lcd.setSize(Mobile.lcdWidth, Mobile.lcdHeight);
+		}
+		if (frame != null && (frame.getWidth() != Mobile.lcdWidth || frame.getHeight() != Mobile.lcdHeight))
+		{
+			frame.setSize(Mobile.lcdWidth, Mobile.lcdHeight);
+		}
 	}
 
 	private int mobileKeyIndex(int awtKeyCode)
@@ -231,18 +241,31 @@ public final class MiniJvmFrontend
 
 	private void installInputHandlers()
 	{
+		final Set<Integer> heldKeys = new HashSet<Integer>();
 		lcd.addKeyListener(new KeyListener()
 		{
 			public void keyPressed(KeyEvent event)
 			{
 				int key = mobileKeyIndex(event.getKeyCode());
-				if (key != Integer.MIN_VALUE) { MobilePlatform.keyPressed(key); }
+				if (key == Integer.MIN_VALUE) { return; }
+				boolean repeated;
+				synchronized (heldKeys)
+				{
+					repeated = !heldKeys.add(Integer.valueOf(key));
+				}
+				if (repeated) { MobilePlatform.keyRepeated(key); }
+				else { MobilePlatform.keyPressed(key); }
 			}
 
 			public void keyReleased(KeyEvent event)
 			{
 				int key = mobileKeyIndex(event.getKeyCode());
-				if (key != Integer.MIN_VALUE) { MobilePlatform.keyReleased(key); }
+				if (key == Integer.MIN_VALUE) { return; }
+				synchronized (heldKeys)
+				{
+					heldKeys.remove(Integer.valueOf(key));
+				}
+				MobilePlatform.keyReleased(key);
 			}
 
 			public void keyTyped(KeyEvent event) { }

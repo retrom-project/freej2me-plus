@@ -54,6 +54,9 @@ public final class RecordStoreStorageTest {
         try { storage.commit(new byte[] {102}, records); throw new AssertionError("I/O error was suppressed"); }
         catch (IOException expected) { }
         check(Arrays.equals(io.read(new File(root, "store.1")), new byte[] {1}), "failed commit retained new data");
+        check(storage.deleteAll(), "deleteAll reported missing store");
+        check(!new File(root, "store.rms").exists() && !new File(root, "store.1").exists() && !new File(root, "store.txn").exists(),
+                "deleteAll left files behind");
         System.out.println("RMS atomic recovery, I/O failure and 101 delta record writes verified.");
     }
     private static Map<Integer, byte[]> records(int... pairs) {
