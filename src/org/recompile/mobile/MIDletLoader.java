@@ -1450,78 +1450,96 @@ public class MIDletLoader extends URLClassLoader
 	protected void render() 
 	{
 		int numMidlets = 0;
-		
+
 		for(int i = 0; i < name.length; i++) 
 		{
 			if(name[i] != null) { numMidlets++; } // Check how many actual midlets we currently have
 		}
 
-		graphics.setFont(Font.getDefaultFont());
-	
-		// Draw Background
-		graphics.setColor(Mobile.lcduiBGColor);
-		graphics.fillRect(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
-		graphics.setColor(Mobile.lcduiTextColor);
-	
-		// Render top bar with the indicator text
-		String currentTitle = "Select the MIDlet to run";
-		int fontHeight = Font.getDefaultFont().getHeight();
-		int titlePadding = Font.fontPadding[Font.screenType];
-		int titleHeight = fontHeight + titlePadding;
-		int titleTextY = (titlePadding + 1) / 2;
-		graphics.drawString(currentTitle, Mobile.lcdWidth / 2, titleTextY, Graphics.HCENTER | Graphics.TOP);
-		graphics.drawLine(0, titleHeight, Mobile.lcdWidth, titleHeight);
-	
-		// Render bottom bar with the function hint
-		int bottomBarHeight = titleHeight;
-		int bottomBarTop = Mobile.lcdHeight - bottomBarHeight;
-		int bottomTextY = Mobile.lcdHeight - fontHeight;
-		graphics.drawLine(0, bottomBarTop, Mobile.lcdWidth, bottomBarTop);
-		graphics.drawString("5/OK = Sel.|v^ = Move", Mobile.lcdWidth / 2, bottomTextY, Graphics.HCENTER | Graphics.TOP);
-	
-		// Render items in the middle
-		int currentY = titleHeight + (2 * titlePadding);
-		int itemHeight = Font.getDefaultFont().getHeight() - titlePadding;
-	
-		// Calculate the number of visible items
-		int visibleItems = (Mobile.lcdHeight - titleHeight - (2 * titlePadding) - bottomBarHeight) / itemHeight;
-		int firstVisibleItem = Math.max(0, selectedMidlet - visibleItems / 2);
-		int lastVisibleItem = Math.min(numMidlets - 1, firstVisibleItem + visibleItems - 1);
-	
-		// Render MIDlet items
-		for (int i = firstVisibleItem; i <= lastVisibleItem; i++) 
+		int restoreX = graphics.getTranslateX();
+		int restoreY = graphics.getTranslateY();
+		int restoreStroke = graphics.getStrokeStyle();
+		graphics.translate(-restoreX, -restoreY);
+		try
 		{
-			if (name[i] != null) 
+			graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
+			graphics.setFont(Font.getDefaultFont());
+			graphics.setStrokeStyle(Graphics.SOLID);
+
+			// Draw Background
+			graphics.setColor(Mobile.lcduiBGColor);
+			graphics.fillRect(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
+			graphics.setColor(Mobile.lcduiTextColor);
+
+			// Render top bar with the indicator text
+			String currentTitle = "Select the MIDlet to run";
+			int fontHeight = Font.getDefaultFont().getHeight();
+			int titlePadding = Font.fontPadding[Font.screenType];
+			int titleHeight = fontHeight + titlePadding;
+			int titleTextY = (titlePadding + 1) / 2;
+			graphics.drawString(currentTitle, Mobile.lcdWidth / 2, titleTextY, Graphics.HCENTER | Graphics.TOP);
+			graphics.drawLine(0, titleHeight, Mobile.lcdWidth, titleHeight);
+
+			// Render bottom bar with the function hint
+			int bottomBarHeight = titleHeight;
+			int bottomBarTop = Mobile.lcdHeight - bottomBarHeight;
+			int bottomTextY = bottomBarTop + Math.max(2, titlePadding);
+			graphics.drawLine(0, bottomBarTop, Mobile.lcdWidth, bottomBarTop);
+			graphics.drawString("5/OK = Sel.|v^ = Move", Mobile.lcdWidth / 2, bottomTextY, Graphics.HCENTER | Graphics.TOP);
+
+			// Render items in the middle
+			int listTop = titleHeight + titlePadding;
+			int listHeight = Math.max(0, bottomBarTop - listTop);
+			int itemHeight = titleHeight;
+			int currentY = listTop;
+
+			// Calculate the number of visible items
+			int visibleItems = Math.max(1, listHeight / itemHeight);
+			int firstVisibleItem = Math.max(0, selectedMidlet - visibleItems / 2);
+			int lastVisibleItem = Math.min(numMidlets - 1, firstVisibleItem + visibleItems - 1);
+
+			// Render MIDlet items
+			graphics.setClip(0, listTop, Mobile.lcdWidth, listHeight);
+			for (int i = firstVisibleItem; i <= lastVisibleItem; i++) 
 			{
-				// Highlight the selected MIDlet
-				if (i == selectedMidlet) 
+				if (name[i] != null) 
 				{
-					graphics.setColor(Mobile.lcduiTextColor);
-					graphics.fillRect(0, currentY, Mobile.lcdWidth, itemHeight);
-					graphics.setColor(Mobile.lcduiBGColor);
-				} 
-				else { graphics.setColor(Mobile.lcduiTextColor); }
-	
-				graphics.drawString(name[i], Mobile.lcdWidth / 2, currentY, Graphics.HCENTER);
-				currentY += itemHeight;
+					// Highlight the selected MIDlet
+					if (i == selectedMidlet) 
+					{
+						graphics.setColor(Mobile.lcduiTextColor);
+						graphics.fillRect(0, currentY, Mobile.lcdWidth, itemHeight);
+						graphics.setColor(Mobile.lcduiBGColor);
+					} 
+					else { graphics.setColor(Mobile.lcduiTextColor); }
+
+					graphics.drawString(name[i], Mobile.lcdWidth / 2, currentY + titleTextY, Graphics.HCENTER | Graphics.TOP);
+					currentY += itemHeight;
+				}
 			}
+
+			// Draw scrollbar if necessary
+			if (numMidlets > visibleItems && listHeight > 0) 
+			{
+				int scrollbarWidth = 3 + titlePadding;
+				int scrollableHeight = listHeight;
+				int scrollbarHeight = Math.max(1, (int) ((double) visibleItems / numMidlets * scrollableHeight));
+				int scrollbarY = (int) (((double) firstVisibleItem / (numMidlets - visibleItems)) * (scrollableHeight - scrollbarHeight));
+
+				// Ensure scrollbar is within the scrollable area's bounds
+				scrollbarY = Math.max(0, Math.min(scrollbarY, scrollableHeight - scrollbarHeight));
+
+				graphics.setColor(Mobile.lcduiStrokeColor); // Scrollbar color
+				graphics.fillRect(Mobile.lcdWidth - scrollbarWidth, listTop + scrollbarY, scrollbarWidth, scrollbarHeight);
+			}
+			graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
 		}
-	
-		// Draw scrollbar if necessary
-		if (numMidlets > visibleItems) 
+		finally
 		{
-			int scrollbarWidth = 3+titlePadding;
-			int scrollableHeight = Mobile.lcdHeight - titleHeight - bottomBarHeight;
-			int scrollbarHeight = (int) ((double) visibleItems / numMidlets * scrollableHeight);
-			int scrollbarY = (int) (((double) firstVisibleItem / (numMidlets - visibleItems)) * (scrollableHeight - scrollbarHeight));
-	
-			// Ensure scrollbar is within the scrollable area's bounds
-			scrollbarY = Math.min(scrollbarY, scrollableHeight - scrollbarHeight);
-	
-			graphics.setColor(Mobile.lcduiStrokeColor); // Scrollbar color
-			graphics.fillRect(Mobile.lcdWidth - scrollbarWidth, titleHeight + (2 * titlePadding) + scrollbarY, scrollbarWidth, scrollbarHeight);
+			graphics.setStrokeStyle(restoreStroke);
+			graphics.translate(restoreX, restoreY);
 		}
-	
+
 		Mobile.getPlatform().flushGraphics(platformImage, 0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
 	}
 }

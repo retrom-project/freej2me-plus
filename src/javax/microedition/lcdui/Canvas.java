@@ -393,48 +393,77 @@ public abstract class Canvas extends Displayable
 		// The command bar shouldn't influence canvas drawing operations, so it's added directly to the frontBuffer after swapping.
 		javax.microedition.lcdui.Graphics graphics = Mobile.getPlatform().getLcdFrontbufferGraphics();
 		final int fontHeight = Font.getDefaultFont().getHeight();
-		final int barHeight = commandBarHeight();
+		final int pad = Font.fontPadding[Font.screenType];
+		final int barHeight = fontHeight + pad;
 		final int barTop = Mobile.lcdHeight - barHeight;
-		final int cmdTextY = Mobile.lcdHeight - fontHeight;
+		final int cmdTextY = barTop + Math.max(2, pad);
+
+		String leftLabel = null;
+		String rightLabel = null;
+		synchronized (commands)
+		{
+			if (!commands.isEmpty())
+			{
+				leftLabel = commands.size() > 2 ? "Options" : commands.get(0).getLabel();
+				if (commands.size() > 1)
+				{
+					rightLabel = commands.get(1).getLabel();
+				}
+			}
+		}
 
 		int restoreX = graphics.getTranslateX();
 		int restoreY = graphics.getTranslateY();
 		graphics.translate(-restoreX, -restoreY);
-		graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
-		graphics.setFont(Font.getDefaultFont());
-
-		// Fade the command bar if there's one second left to hide it
-		long fadeStart = 1000000000L;
-		if (MobilePlatform.timeToUnfocus < fadeStart)
+		int restoreClipX = graphics.getClipX();
+		int restoreClipY = graphics.getClipY();
+		int restoreClipW = graphics.getClipWidth();
+		int restoreClipH = graphics.getClipHeight();
+		Font restoreFont = graphics.getFont();
+		int restoreColor = graphics.getColor();
+		int restoreStroke = graphics.getStrokeStyle();
+		try
 		{
-			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
-			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
-		}
-		else
-		{
-			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
-			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
-		}
+			graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
+			graphics.setFont(Font.getDefaultFont());
+			graphics.setStrokeStyle(Graphics.SOLID);
 
-		graphics.drawLine(0, barTop, Mobile.lcdWidth, barTop);
-		graphics.drawLine(Mobile.lcdWidth/2, barTop, Mobile.lcdWidth/2, Mobile.lcdHeight);
-
-		// Command text drawing
-		if (!commands.isEmpty())
-		{
-			String leftLabel = commands.size() > 2 ? "Options" : commands.get(0).getLabel();
-			graphics.drawString(leftLabel, Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
-
-			if (commands.size() > 1)
+			// Fade the command bar if there's one second left to hide it
+			long fadeStart = 1000000000L;
+			if (MobilePlatform.timeToUnfocus < fadeStart)
 			{
-				String rightLabel = commands.get(1).getLabel();
+				graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
+				graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
+				graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
+			}
+			else
+			{
+				graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor);
+				graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
+				graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
+			}
+
+			graphics.drawLine(0, barTop, Mobile.lcdWidth, barTop);
+			graphics.drawLine(Mobile.lcdWidth/2, barTop, Mobile.lcdWidth/2, Mobile.lcdHeight);
+
+			// Command text drawing
+			if (leftLabel != null && leftLabel.length() > 0)
+			{
+				graphics.drawString(leftLabel, Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
+			}
+			if (rightLabel != null && rightLabel.length() > 0)
+			{
 				graphics.drawString(rightLabel, 3 * Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 			}
 		}
-
-		graphics.translate(restoreX, restoreY);
+		finally
+		{
+			graphics.setAlphaRGB(restoreColor);
+			graphics.setStrokeStyle(restoreStroke);
+			graphics.setFont(restoreFont);
+			graphics.setClip(restoreClipX, restoreClipY, restoreClipW, restoreClipH);
+			graphics.translate(restoreX, restoreY);
+		}
 	}
 
 	public void addCommand(Command cmd)	{ super.addCommand(cmd); }

@@ -319,7 +319,7 @@ public class List extends Screen implements Choice
 				String displayText = (text != null && !text.isEmpty()) ? text : label;
 				if (displayText != null)
 				{
-					graphics.drawString(displayText, x+width/2, y, Graphics.HCENTER);
+					graphics.drawString(displayText, x+width/2, y + (itemPadding + 1) / 2, Graphics.HCENTER | Graphics.TOP);
 				}
 
 				graphics.setColor(Mobile.lcduiTextColor);
