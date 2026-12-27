@@ -68,7 +68,6 @@ public abstract class Canvas extends Displayable
 	public static final int KEY_VOL_UP = 194;
 	public static final int KEY_VOL_DOWN = 195;
 
-	private int barHeight;
 	private boolean suppressKeyEvents = false; // For GameCanvas
 	private boolean fullscreen = false;
 
@@ -81,16 +80,12 @@ public abstract class Canvas extends Displayable
 	protected Canvas()
 	{
 		Mobile.log(Mobile.LOG_INFO, Canvas.class.getPackage().getName() + "." + Canvas.class.getSimpleName() + ": " + "Create Canvas:"+width+", "+height);
-
-		barHeight = Font.getDefaultFont().getHeight();
 	}
 
 	// Constructor called by GameCanvas
 	protected Canvas(boolean suppressKeys)
 	{
 		Mobile.log(Mobile.LOG_INFO, Canvas.class.getPackage().getName() + "." + Canvas.class.getSimpleName() + ": " + "Create Canvas:"+width+", "+height+" suppressKeys:"+suppressKeys);
-
-		barHeight = Font.getDefaultFont().getHeight();
 
 		suppressKeyEvents = suppressKeys;
 	}
@@ -262,11 +257,25 @@ public abstract class Canvas extends Displayable
 		}
 	}
 
+	void clearPendingRepaint()
+	{
+		synchronized (paintLock)
+		{
+			needsRepaint = false;
+			paintLock.notifyAll();
+		}
+	}
+
 	public void repaintRequest()
 	{
 		// These can be called from another thread, at any time (even if the canvas is no longer visible),
-		// so ignore any repaints in cases where it isn't visible
-		if (!isShown() || listCommands) { return; }
+		// so ignore any repaints in cases where it isn't visible — but clear needsRepaint and wake
+		// any serviceRepaints() waiter so future repaints after returning to this Canvas are not lost.
+		if (!isShown() || listCommands)
+		{
+			clearPendingRepaint();
+			return;
+		}
 
 		int renderX, renderY, renderW, renderH;
 
@@ -340,12 +349,15 @@ public abstract class Canvas extends Displayable
 
 		synchronized (paintLock)
 		{
-			// Block caller thread until the event thread clears the paint flag
-			while (needsRepaint)
+			// Block caller thread until the event thread clears the paint flag or the canvas is hidden
+			while (needsRepaint && isShown() && !listCommands)
 			{
 				try { paintLock.wait(); }
 				catch (InterruptedException ignored)
-					{ Thread.currentThread().interrupt(); }
+				{
+					Thread.currentThread().interrupt();
+					break;
+				}
 			}
 		}
 	}
@@ -363,9 +375,14 @@ public abstract class Canvas extends Displayable
 		height = h;
 	}
 
+	private static int commandBarHeight()
+	{
+		return Font.getDefaultFont().getHeight() + Font.fontPadding[Font.screenType];
+	}
+
 	public int getHeight()
 	{
-		if (Mobile.isKDDI) { return (height - ((!fullscreen ) ? barHeight : 0)); }
+		if (Mobile.isKDDI) { return (height - ((!fullscreen) ? commandBarHeight() : 0)); }
 		return height;
 	}
 
@@ -375,39 +392,77 @@ public abstract class Canvas extends Displayable
 	{
 		// The command bar shouldn't influence canvas drawing operations, so it's added directly to the frontBuffer after swapping.
 		javax.microedition.lcdui.Graphics graphics = Mobile.getPlatform().getLcdFrontbufferGraphics();
+		final int fontHeight = Font.getDefaultFont().getHeight();
+		final int pad = Font.fontPadding[Font.screenType];
+		final int barHeight = fontHeight + pad;
+		final int barTop = Mobile.lcdHeight - barHeight;
+		final int cmdTextY = barTop + Math.max(2, pad);
 
-		// Fade the command bar if there's one second left to hide it
-		long fadeStart = 1000000000L;
-		if (MobilePlatform.timeToUnfocus < fadeStart)
+		String leftLabel = null;
+		String rightLabel = null;
+		synchronized (commands)
 		{
-			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, barHeight);
-			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
+			if (!commands.isEmpty())
+			{
+				leftLabel = commands.size() > 2 ? "Options" : commands.get(0).getLabel();
+				if (commands.size() > 1)
+				{
+					rightLabel = commands.get(1).getLabel();
+				}
+			}
 		}
-		else
+
+		int restoreX = graphics.getTranslateX();
+		int restoreY = graphics.getTranslateY();
+		graphics.translate(-restoreX, -restoreY);
+		int restoreClipX = graphics.getClipX();
+		int restoreClipY = graphics.getClipY();
+		int restoreClipW = graphics.getClipWidth();
+		int restoreClipH = graphics.getClipHeight();
+		Font restoreFont = graphics.getFont();
+		int restoreColor = graphics.getColor();
+		int restoreStroke = graphics.getStrokeStyle();
+		try
 		{
-			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, barHeight);
-			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
+			graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
+			graphics.setFont(Font.getDefaultFont());
+			graphics.setStrokeStyle(Graphics.SOLID);
+
+			// Fade the command bar if there's one second left to hide it
+			long fadeStart = 1000000000L;
+			if (MobilePlatform.timeToUnfocus < fadeStart)
+			{
+				graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
+				graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
+				graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
+			}
+			else
+			{
+				graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor);
+				graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
+				graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
+			}
+
+			graphics.drawLine(0, barTop, Mobile.lcdWidth, barTop);
+			graphics.drawLine(Mobile.lcdWidth/2, barTop, Mobile.lcdWidth/2, Mobile.lcdHeight);
+
+			// Command text drawing
+			if (leftLabel != null && leftLabel.length() > 0)
+			{
+				graphics.drawString(leftLabel, Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
+			}
+			if (rightLabel != null && rightLabel.length() > 0)
+			{
+				graphics.drawString(rightLabel, 3 * Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
+			}
 		}
-
-		graphics.drawLine(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, Mobile.lcdHeight-barHeight);
-		graphics.drawLine(Mobile.lcdWidth/2, Mobile.lcdHeight-barHeight, Mobile.lcdWidth/2, Mobile.lcdHeight);
-
-		// Command text drawing
-		int textCenter;
-		int xPos;
-
-		if (!commands.isEmpty())
+		finally
 		{
-			String label = commands.size() > 2 ? "Options" : commands.get(0).getLabel();
-			textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(label))/2;
-			xPos = (Mobile.lcdWidth / 4) - textCenter;
-			graphics.drawString(label, xPos, Mobile.lcdHeight-barHeight, Graphics.LEFT);
-
-			textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(commands.size() > 1 ? commands.get(1).getLabel() : ""))/2;
-			xPos = (3 * Mobile.lcdWidth / 4) + textCenter;
-			graphics.drawString(commands.size() > 1 ? commands.get(1).getLabel() : "", xPos, Mobile.lcdHeight-barHeight, Graphics.RIGHT);
+			graphics.setAlphaRGB(restoreColor);
+			graphics.setStrokeStyle(restoreStroke);
+			graphics.setFont(restoreFont);
+			graphics.setClip(restoreClipX, restoreClipY, restoreClipW, restoreClipH);
+			graphics.translate(restoreX, restoreY);
 		}
 	}
 

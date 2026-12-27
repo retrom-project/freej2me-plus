@@ -869,7 +869,7 @@ public abstract class PlatformGraphics implements DirectGraphics,
 
 			y += ascent;
 
-			if((anchor & Graphics.VCENTER)>0) { y = y+height/2; }
+			if((anchor & Graphics.VCENTER)>0) { y = y-height/2; }
 			if((anchor & Graphics.BOTTOM)>0) { y = y-height; }
 			if((anchor & Graphics.BASELINE)>0) { y = y-ascent; }
 

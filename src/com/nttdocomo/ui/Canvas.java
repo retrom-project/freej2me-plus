@@ -100,38 +100,69 @@ public abstract class Canvas extends Frame
 		// The command bar shouldn't influence canvas drawing operations, so it's added directly to the frontBuffer after swapping.
 		javax.microedition.lcdui.Graphics graphics = Mobile.getPlatform().getLcdFrontbufferGraphics();
 
-		final int barHeight = Font.getDefaultFont().getHeight();
-		// Fade the command bar if there's one second left to hide it
-		long fadeStart = 1000000000L;
-		if (MobilePlatform.timeToUnfocus < fadeStart) 
+		final int fontHeight = Font.getDefaultFont().getHeight();
+		final int pad = Font.fontPadding[Font.screenType];
+		final int barHeight = fontHeight + pad;
+		final int barTop = Mobile.lcdHeight - barHeight;
+		final int cmdTextY = barTop + Math.max(2, pad);
+
+		int restoreX = graphics.getTranslateX();
+		int restoreY = graphics.getTranslateY();
+		graphics.translate(-restoreX, -restoreY);
+		int restoreClipX = graphics.getClipX();
+		int restoreClipY = graphics.getClipY();
+		int restoreClipW = graphics.getClipWidth();
+		int restoreClipH = graphics.getClipHeight();
+		javax.microedition.lcdui.Font restoreFont = graphics.getFont();
+		int restoreColor = graphics.getColor();
+		int restoreStroke = graphics.getStrokeStyle();
+		try
 		{
-			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, barHeight);
-			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
-		} 
-		else 
-		{ 
-			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor); 
-			graphics.fillRect(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, barHeight);
-			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
+			graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
+			graphics.setFont(javax.microedition.lcdui.Font.getDefaultFont());
+			graphics.setFont(Font.getDefaultFont());
+			graphics.setStrokeStyle(javax.microedition.lcdui.Graphics.SOLID);
+
+			// Fade the command bar if there's one second left to hide it
+			long fadeStart = 1000000000L;
+			if (MobilePlatform.timeToUnfocus < fadeStart)
+			{
+				graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
+				graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
+				graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
+			}
+			else
+			{
+				graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor);
+				graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
+				graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
+			}
+
+			graphics.drawLine(0, barTop, Mobile.lcdWidth, barTop);
+			graphics.drawLine(Mobile.lcdWidth/2, barTop, Mobile.lcdWidth/2, Mobile.lcdHeight);
+
+			// Command text drawing
+			String leftLabel = softLabels[0] != null ? softLabels[0] : "";
+			if (leftLabel.length() > 0)
+			{
+				graphics.drawString(leftLabel, Mobile.lcdWidth / 4, cmdTextY, javax.microedition.lcdui.Graphics.HCENTER | javax.microedition.lcdui.Graphics.TOP);
+			}
+
+			String rightLabel = softLabels[1] != null ? softLabels[1] : "";
+			if (rightLabel.length() > 0)
+			{
+				graphics.drawString(rightLabel, 3 * Mobile.lcdWidth / 4, cmdTextY, javax.microedition.lcdui.Graphics.HCENTER | javax.microedition.lcdui.Graphics.TOP);
+			}
 		}
-		
-		graphics.drawLine(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, Mobile.lcdHeight-barHeight);
-		graphics.drawLine(Mobile.lcdWidth/2, Mobile.lcdHeight-barHeight, Mobile.lcdWidth/2, Mobile.lcdHeight);
-
-		// Command text drawing
-		int textCenter;
-		int xPos;
-
-		String label = softLabels[0] != null ? softLabels[0] : "";
-		textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(label))/2;
-		xPos = (Mobile.lcdWidth / 4) - textCenter;
-		graphics.drawString(label, xPos, Mobile.lcdHeight-barHeight, Graphics.LEFT);
-
-		label = softLabels[1] != null ? softLabels[1] : "";
-		textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(label))/2;
-		xPos = (3 * Mobile.lcdWidth / 4) + textCenter;
-		graphics.drawString(softLabels[1], xPos, Mobile.lcdHeight-barHeight, Graphics.RIGHT);
+		finally
+		{
+			graphics.setAlphaRGB(restoreColor);
+			graphics.setStrokeStyle(restoreStroke);
+			graphics.setFont(restoreFont);
+			graphics.setFont(Font.getDefaultFont());
+			graphics.setClip(restoreClipX, restoreClipY, restoreClipW, restoreClipH);
+			graphics.translate(restoreX, restoreY);
+		}
 	}
 
 	public final boolean hasBeenDrawnAfterSet() { return firstDrawn; }
