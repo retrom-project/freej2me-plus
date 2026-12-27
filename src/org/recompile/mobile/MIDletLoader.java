@@ -1465,15 +1465,19 @@ public class MIDletLoader extends URLClassLoader
 	
 		// Render top bar with the indicator text
 		String currentTitle = "Select the MIDlet to run";
+		int fontHeight = Font.getDefaultFont().getHeight();
 		int titlePadding = Font.fontPadding[Font.screenType];
-		int titleHeight = Font.getDefaultFont().getHeight() + titlePadding;
-		graphics.drawString(currentTitle, Mobile.lcdWidth / 2, 0, Graphics.HCENTER);
+		int titleHeight = fontHeight + titlePadding;
+		int titleTextY = (titlePadding + 1) / 2;
+		graphics.drawString(currentTitle, Mobile.lcdWidth / 2, titleTextY, Graphics.HCENTER | Graphics.TOP);
 		graphics.drawLine(0, titleHeight, Mobile.lcdWidth, titleHeight);
 	
 		// Render bottom bar with the function hint
-		int bottomBarHeight = titleHeight - titlePadding;
-		graphics.drawLine(0, Mobile.lcdHeight - bottomBarHeight + titlePadding, Mobile.lcdWidth, Mobile.lcdHeight - bottomBarHeight + titlePadding);
-		graphics.drawString("5/OK = Sel.|v^ = Move", Mobile.lcdWidth / 2, Mobile.lcdHeight + (2 * titlePadding) - titleHeight, Graphics.HCENTER);
+		int bottomBarHeight = titleHeight;
+		int bottomBarTop = Mobile.lcdHeight - bottomBarHeight;
+		int bottomTextY = Mobile.lcdHeight - fontHeight;
+		graphics.drawLine(0, bottomBarTop, Mobile.lcdWidth, bottomBarTop);
+		graphics.drawString("5/OK = Sel.|v^ = Move", Mobile.lcdWidth / 2, bottomTextY, Graphics.HCENTER | Graphics.TOP);
 	
 		// Render items in the middle
 		int currentY = titleHeight + (2 * titlePadding);

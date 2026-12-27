@@ -122,6 +122,7 @@ public abstract class Displayable
 		int restoreX = graphics.getTranslateX(), restoreY = graphics.getTranslateY();
 		graphics.translate(-restoreX, -restoreY);
 		graphics.setClip(0, 0, width, height);
+		graphics.setFont(Font.getDefaultFont());
 
 		// Draw Background:
 		graphics.setColor(Mobile.lcduiBGColor);
@@ -130,23 +131,24 @@ public abstract class Displayable
 
 		String currentTitle = listCommands ? "Options" : title;
 
+		int fontHeight = Font.getDefaultFont().getHeight();
 		int titlePadding = Font.fontPadding[Font.screenType];
-		int titleHeight = Font.getDefaultFont().getHeight() + titlePadding;
+		int titleHeight = fontHeight + titlePadding;
+		int titleTextY = (titlePadding + 1) / 2;
 
-		int xPadding = Font.getDefaultFont().getHeight()/5;
+		int xPadding = fontHeight/5;
 
 		int commandsBarHeight = titleHeight;
+		int cmdTextY = height - fontHeight;
 
 		int contentHeight = height - titleHeight - commandsBarHeight - 2;
 		
 		// Draw Title:
-		graphics.drawString(currentTitle, width/2, 0, Graphics.HCENTER);
+		graphics.drawString(currentTitle, width/2, titleTextY, Graphics.HCENTER | Graphics.TOP);
 		graphics.drawLine(0, titleHeight, width, titleHeight);
 		graphics.drawLine(0, height-commandsBarHeight, width, height-commandsBarHeight);
 
 		int currentY = titleHeight;
-		int textCenter;
-		int xPos;
 
 		if (listCommands) // Render Commands
 		{
@@ -178,7 +180,7 @@ public abstract class Displayable
 						graphics.setColor(Mobile.lcduiBGColor);
 					}
 					
-					graphics.drawString(commands.get(i).getLabel(), width/2, y, Graphics.HCENTER);
+					graphics.drawString(commands.get(i).getLabel(), width/2, y + titleTextY, Graphics.HCENTER | Graphics.TOP);
 					graphics.setColor(Mobile.lcduiTextColor);
 
 					y += itemHeight;
@@ -191,15 +193,11 @@ public abstract class Displayable
 
 			graphics.drawLine(width/2, height-commandsBarHeight, width/2, height);
 
-			textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth("Okay"))/2;
-			xPos = (width / 4) - textCenter;
-			graphics.drawString("Okay", xPos, currentY+titlePadding, Graphics.LEFT);
+			graphics.drawString("Okay", width / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 
 			if(hasBackCommand()) 
 			{
-				textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth("Back"))/2;
-				xPos = (3 * width / 4) - textCenter;
-				graphics.drawString("Back", xPos, currentY+titlePadding, Graphics.LEFT);
+				graphics.drawString("Back", 3 * width / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 			}
 		}
 		else // Render Items
@@ -214,7 +212,6 @@ public abstract class Displayable
 			Command itemCommand = null;
 			if (this instanceof Form) { itemCommand = ((Form)this).getItemCommand(); }
 
-			int cmdTextY = height - commandsBarHeight + (titlePadding + 1) / 2;
 			graphics.setColor(Mobile.lcduiTextColor);
 			switch(commands.size())
 			{
@@ -223,14 +220,10 @@ public abstract class Displayable
 					// Draw a center line on the lower bar, we'll only have two objects there
 					graphics.drawLine(width/2, height-commandsBarHeight, width/2, height);
 
-					textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(commands.get(0).getLabel()))/2;
-					xPos = (width / 4) - textCenter;
-					graphics.drawString(commands.get(0).getLabel(), xPos, cmdTextY, Graphics.LEFT);
+					graphics.drawString(commands.get(0).getLabel(), width / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 					if (status != null)
 					{
-						textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(status))/2;
-						xPos = (3* width / 4) - textCenter;
-						graphics.drawString(status, xPos, cmdTextY, Graphics.LEFT);
+						graphics.drawString(status, 3 * width / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 					}
 					
 					break;
@@ -240,21 +233,21 @@ public abstract class Displayable
 
 					graphics.drawLine(width/4, height-commandsBarHeight, width/3, height);
 
-					graphics.drawString(commands.get(0).getLabel(), xPadding, cmdTextY, Graphics.LEFT);
-					graphics.drawString(commands.get(1).getLabel(), width-xPadding, cmdTextY, Graphics.RIGHT);
+					graphics.drawString(commands.get(0).getLabel(), xPadding, cmdTextY, Graphics.LEFT | Graphics.TOP);
+					graphics.drawString(commands.get(1).getLabel(), width-xPadding, cmdTextY, Graphics.RIGHT | Graphics.TOP);
 
 					if (status != null && itemCommand == null)
 					{
-						graphics.drawString(status, width/2, cmdTextY, Graphics.HCENTER);
+						graphics.drawString(status, width/2, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 					}
 					break;
 				default:
-					graphics.drawString("Options", xPadding, cmdTextY, Graphics.LEFT);
+					graphics.drawString("Options", xPadding, cmdTextY, Graphics.LEFT | Graphics.TOP);
 			}
 
 			if (itemCommand != null) 
 			{
-				graphics.drawString(itemCommand.getLabel(), width/2, cmdTextY, Graphics.HCENTER);
+				graphics.drawString(itemCommand.getLabel(), width/2, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 			}
 		}
 

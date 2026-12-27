@@ -5,7 +5,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.microedition.lcdui.Canvas;
 import javax.microedition.lcdui.Alert;
+import javax.microedition.lcdui.Command;
 import javax.microedition.lcdui.Display;
+import javax.microedition.lcdui.Font;
 import javax.microedition.lcdui.Form;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.TextField;
@@ -143,6 +145,91 @@ public final class MiniJvmDisplayTransitionTest {
             roundTripCanvas.repaint();
             check(followUpPaint.await(2, TimeUnit.SECONDS), "Canvas follow-up repaint lost after returning from Form");
 
+            // Regression: Canvas command bar must include fontPadding in height,
+            // reset dirty frontbuffer graphics state, keep labels strictly below the
+            // divider line without bottom clipping, and keep KDDI getHeight() consistent.
+            final int fontH = Font.getDefaultFont().getHeight();
+            final int pad = Font.fontPadding[Font.screenType];
+            final int expectedBarH = fontH + pad;
+            final int expectedBarTop = 320 - expectedBarH;
+            final CountDownLatch cmdBarPainted = new CountDownLatch(1);
+            final Canvas cmdCanvas = new Canvas() {
+                protected void paint(Graphics graphics) {
+                    graphics.setColor(0x00FF00);
+                    graphics.fillRect(0, 0, 240, 320);
+                    cmdBarPainted.countDown();
+                }
+            };
+            cmdCanvas.addCommand(new Command("Back", Command.BACK, 1));
+            cmdCanvas.addCommand(new Command("OK", Command.OK, 2));
+            boolean prevKddi = Mobile.isKDDI;
+            try {
+                Mobile.isKDDI = true;
+                check(cmdCanvas.getHeight() == 320 - expectedBarH,
+                        "KDDI non-fullscreen Canvas.getHeight() mismatch: " + cmdCanvas.getHeight());
+                cmdCanvas.setFullScreenMode(true);
+                check(cmdCanvas.getHeight() == 320,
+                        "KDDI fullscreen Canvas.getHeight() mismatch: " + cmdCanvas.getHeight());
+                cmdCanvas.setFullScreenMode(false);
+            } finally {
+                Mobile.isKDDI = prevKddi;
+            }
+            // Dirty gcFrontbuffer with non-zero translate, tiny clip, and small font before painting.
+            Graphics frontGc = Mobile.getPlatform().getLcdFrontbufferGraphics();
+            frontGc.translate(25, 40);
+            frontGc.setClip(0, 0, 10, 10);
+            frontGc.setFont(Font.getFont(Font.FACE_SYSTEM, Font.STYLE_PLAIN, Font.SIZE_SMALL));
+            MobilePlatform.showCommandBar();
+            display.setCurrent(cmdCanvas);
+            awaitCurrent(display, cmdCanvas);
+            check(cmdBarPainted.await(2, TimeUnit.SECONDS), "cmdCanvas never painted");
+            final CountDownLatch cmdBarFlushed = new CountDownLatch(1);
+            display.callSerially(new Runnable() { public void run() { cmdBarFlushed.countDown(); } });
+            check(cmdBarFlushed.await(2, TimeUnit.SECONDS), "cmdCanvas flush barrier timed out");
+            int[] cmdPixels = Mobile.getPlatform().getLcdFrontbuffer().getDataBuffer();
+            check((cmdPixels[(expectedBarTop - 1) * 240 + 10] & 0xFFFFFF) == 0x00FF00,
+                    "expected Canvas green immediately above command bar at y=" + (expectedBarTop - 1));
+            check((cmdPixels[expectedBarTop * 240 + 10] & 0xFFFFFF) == (Mobile.lcduiTextColor & 0xFFFFFF),
+                    "expected command bar divider line at y=" + expectedBarTop);
+            int[] cmdLeftInk = findInkYRange(cmdPixels, 240, 10, 110, expectedBarTop + 1, 320, Mobile.lcduiBGColor);
+            check(cmdLeftInk[0] > expectedBarTop + 1 && cmdLeftInk[1] < 320,
+                    "Canvas command bar left label not cleanly inside [" + (expectedBarTop + 2) + "..319]: ["
+                            + cmdLeftInk[0] + ".." + cmdLeftInk[1] + "]");
+            int[] cmdRightInk = findInkYRange(cmdPixels, 240, 130, 230, expectedBarTop + 1, 320, Mobile.lcduiBGColor);
+            check(cmdRightInk[0] > expectedBarTop + 1 && cmdRightInk[1] < 320,
+                    "Canvas command bar right label not cleanly inside [" + (expectedBarTop + 2) + "..319]: ["
+                            + cmdRightInk[0] + ".." + cmdRightInk[1] + "]");
+            // Restore clean translation on frontbuffer graphics.
+            frontGc.translate(-frontGc.getTranslateX(), -frontGc.getTranslateY());
+
+            // Regression: Displayable title must not sit flush at y=0, and listCommands
+            // Okay/Back labels must sit cleanly below the bottom divider line.
+            final Form chromeForm = new Form("Title");
+            chromeForm.addCommand(new Command("One", Command.OK, 1));
+            chromeForm.addCommand(new Command("Two", Command.ITEM, 2));
+            chromeForm.addCommand(new Command("Back", Command.BACK, 3));
+            display.setCurrent(chromeForm);
+            awaitCurrent(display, chromeForm);
+            final CountDownLatch chromeRendered = new CountDownLatch(1);
+            display.callSerially(new Runnable() { public void run() { chromeRendered.countDown(); } });
+            check(chromeRendered.await(2, TimeUnit.SECONDS), "chromeForm render barrier timed out");
+            int[] formPixels = Mobile.getPlatform().getLcdFrontbuffer().getDataBuffer();
+            int[] titleInk = findInkYRange(formPixels, 240, 40, 200, 0, expectedBarH, Mobile.lcduiBGColor);
+            check(titleInk[0] >= 1 && titleInk[1] < expectedBarH,
+                    "Form title ink must sit strictly inside [1.." + (expectedBarH - 1) + "]: ["
+                            + titleInk[0] + ".." + titleInk[1] + "]");
+            chromeForm.doLeftCommand(); // >2 commands -> enters listCommands mode ("Options" / "Okay" / "Back")
+            final CountDownLatch listRendered = new CountDownLatch(1);
+            display.callSerially(new Runnable() { public void run() { listRendered.countDown(); } });
+            check(listRendered.await(2, TimeUnit.SECONDS), "listCommands render barrier timed out");
+            int[] listPixels = Mobile.getPlatform().getLcdFrontbuffer().getDataBuffer();
+            int[] okayInk = findInkYRange(listPixels, 240, 10, 110, expectedBarTop + 1, 320, Mobile.lcduiBGColor);
+            int[] backInk = findInkYRange(listPixels, 240, 130, 230, expectedBarTop + 1, 320, Mobile.lcduiBGColor);
+            check(okayInk[0] > expectedBarTop + 1 && okayInk[1] < 320,
+                    "listCommands 'Okay' ink out of range: [" + okayInk[0] + ".." + okayInk[1] + "]");
+            check(backInk[0] > expectedBarTop + 1 && backInk[1] < 320,
+                    "listCommands 'Back' ink out of range: [" + backInk[0] + ".." + backInk[1] + "]");
+
             // Regression: uncaught exception inside an application callback must not kill EventProcessing-Thread.
             final CountDownLatch afterThrow = new CountDownLatch(1);
             display.callSerially(new Runnable() { public void run() {
@@ -160,6 +247,22 @@ public final class MiniJvmDisplayTransitionTest {
             System.exit(1);
         }
     }
+    private static int[] findInkYRange(int[] pixels, int stride, int x0, int x1, int y0, int y1, int bgRgb) {
+        int bg = bgRgb & 0xFFFFFF;
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (int y = y0; y < y1; y++) {
+            int row = y * stride;
+            for (int x = x0; x < x1; x++) {
+                if ((pixels[row + x] & 0xFFFFFF) != bg) {
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        return new int[]{minY, maxY};
+    }
+
     private static void awaitCurrent(Display display, javax.microedition.lcdui.Displayable expected) throws Exception {
         long deadline = System.currentTimeMillis() + 2000;
         while (display.getCurrent() != expected && System.currentTimeMillis() < deadline) Thread.sleep(5);

@@ -68,7 +68,6 @@ public abstract class Canvas extends Displayable
 	public static final int KEY_VOL_UP = 194;
 	public static final int KEY_VOL_DOWN = 195;
 
-	private int barHeight;
 	private boolean suppressKeyEvents = false; // For GameCanvas
 	private boolean fullscreen = false;
 
@@ -81,16 +80,12 @@ public abstract class Canvas extends Displayable
 	protected Canvas()
 	{
 		Mobile.log(Mobile.LOG_INFO, Canvas.class.getPackage().getName() + "." + Canvas.class.getSimpleName() + ": " + "Create Canvas:"+width+", "+height);
-
-		barHeight = Font.getDefaultFont().getHeight();
 	}
 
 	// Constructor called by GameCanvas
 	protected Canvas(boolean suppressKeys)
 	{
 		Mobile.log(Mobile.LOG_INFO, Canvas.class.getPackage().getName() + "." + Canvas.class.getSimpleName() + ": " + "Create Canvas:"+width+", "+height+" suppressKeys:"+suppressKeys);
-
-		barHeight = Font.getDefaultFont().getHeight();
 
 		suppressKeyEvents = suppressKeys;
 	}
@@ -380,9 +375,14 @@ public abstract class Canvas extends Displayable
 		height = h;
 	}
 
+	private static int commandBarHeight()
+	{
+		return Font.getDefaultFont().getHeight() + Font.fontPadding[Font.screenType];
+	}
+
 	public int getHeight()
 	{
-		if (Mobile.isKDDI) { return (height - ((!fullscreen ) ? barHeight : 0)); }
+		if (Mobile.isKDDI) { return (height - ((!fullscreen) ? commandBarHeight() : 0)); }
 		return height;
 	}
 
@@ -392,40 +392,49 @@ public abstract class Canvas extends Displayable
 	{
 		// The command bar shouldn't influence canvas drawing operations, so it's added directly to the frontBuffer after swapping.
 		javax.microedition.lcdui.Graphics graphics = Mobile.getPlatform().getLcdFrontbufferGraphics();
+		final int fontHeight = Font.getDefaultFont().getHeight();
+		final int barHeight = commandBarHeight();
+		final int barTop = Mobile.lcdHeight - barHeight;
+		final int cmdTextY = Mobile.lcdHeight - fontHeight;
+
+		int restoreX = graphics.getTranslateX();
+		int restoreY = graphics.getTranslateY();
+		graphics.translate(-restoreX, -restoreY);
+		graphics.setClip(0, 0, Mobile.lcdWidth, Mobile.lcdHeight);
+		graphics.setFont(Font.getDefaultFont());
 
 		// Fade the command bar if there's one second left to hide it
 		long fadeStart = 1000000000L;
 		if (MobilePlatform.timeToUnfocus < fadeStart)
 		{
 			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, barHeight);
+			graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
 			graphics.setAlphaRGB(((byte)(0xFF * Math.max(0, Math.min(1, MobilePlatform.timeToUnfocus / 1000000000.0))) << 24) | Mobile.lcduiTextColor);
 		}
 		else
 		{
 			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiBGColor);
-			graphics.fillRect(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, barHeight);
+			graphics.fillRect(0, barTop, Mobile.lcdWidth, barHeight);
 			graphics.setAlphaRGB((0xFF << 24) | Mobile.lcduiTextColor);
 		}
 
-		graphics.drawLine(0, Mobile.lcdHeight-barHeight, Mobile.lcdWidth, Mobile.lcdHeight-barHeight);
-		graphics.drawLine(Mobile.lcdWidth/2, Mobile.lcdHeight-barHeight, Mobile.lcdWidth/2, Mobile.lcdHeight);
+		graphics.drawLine(0, barTop, Mobile.lcdWidth, barTop);
+		graphics.drawLine(Mobile.lcdWidth/2, barTop, Mobile.lcdWidth/2, Mobile.lcdHeight);
 
 		// Command text drawing
-		int textCenter;
-		int xPos;
-
 		if (!commands.isEmpty())
 		{
-			String label = commands.size() > 2 ? "Options" : commands.get(0).getLabel();
-			textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(label))/2;
-			xPos = (Mobile.lcdWidth / 4) - textCenter;
-			graphics.drawString(label, xPos, Mobile.lcdHeight-barHeight, Graphics.LEFT);
+			String leftLabel = commands.size() > 2 ? "Options" : commands.get(0).getLabel();
+			graphics.drawString(leftLabel, Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
 
-			textCenter = (graphics.getGraphics2D().getFontMetrics().stringWidth(commands.size() > 1 ? commands.get(1).getLabel() : ""))/2;
-			xPos = (3 * Mobile.lcdWidth / 4) + textCenter;
-			graphics.drawString(commands.size() > 1 ? commands.get(1).getLabel() : "", xPos, Mobile.lcdHeight-barHeight, Graphics.RIGHT);
+			if (commands.size() > 1)
+			{
+				String rightLabel = commands.get(1).getLabel();
+				graphics.drawString(rightLabel, 3 * Mobile.lcdWidth / 4, cmdTextY, Graphics.HCENTER | Graphics.TOP);
+			}
 		}
+
+		graphics.translate(restoreX, restoreY);
 	}
 
 	public void addCommand(Command cmd)	{ super.addCommand(cmd); }
