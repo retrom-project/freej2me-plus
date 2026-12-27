@@ -63,27 +63,71 @@ final class RecordStoreStorage {
         }
     }
 
+    synchronized boolean deleteAll() throws IOException {
+        recover();
+        File[] files = root.listFiles();
+        if (files == null) return false;
+        String prefix = base + ".";
+        java.util.List<File> matches = new java.util.ArrayList<File>();
+        File metadata = path(".rms");
+        for (File candidate : files) {
+            if (candidate.isFile() && candidate.getName().startsWith(prefix)) {
+                matches.add(candidate);
+            }
+        }
+        if (matches.isEmpty()) return false;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream journal = new DataOutputStream(bytes);
+        journal.writeInt(0x524d5332);
+        io.writeAtomic(path(".txn"), bytes.toByteArray());
+        // Remove metadata first so no reader observes a .rms pointing to removed records.
+        if (io.exists(metadata)) io.delete(metadata);
+        for (File candidate : matches) {
+            String name = candidate.getName();
+            if (name.equals(base + ".rms") || name.equals(base + ".txn")) continue;
+            io.delete(candidate);
+        }
+        io.delete(path(".txn"));
+        saved.clear();
+        return true;
+    }
+
     synchronized void recover() throws IOException {
         File transaction = path(".txn");
         if (io.exists(transaction)) {
             DataInputStream input = new DataInputStream(new ByteArrayInputStream(io.read(transaction)));
-            if (input.readInt() != 0x524d5331) throw new IOException("Invalid RMS transaction");
-            byte[] nextMetadata = readBytes(input, input.readInt());
-            boolean committed = io.exists(path(".rms")) && Arrays.equals(io.read(path(".rms")), nextMetadata);
-            int count = input.readInt();
-            if (count < 0 || count > 1000000) throw new IOException("Invalid RMS transaction count");
-            Map<Integer, byte[]> previousRecords = new HashMap<Integer, byte[]>();
-            for (int i = 0; i < count; i++) {
-                int id = input.readInt(), length = input.readInt();
-                if (id <= 0 || length < -1 || previousRecords.containsKey(id)) throw new IOException("Invalid RMS transaction record");
-                previousRecords.put(id, length == -1 ? null : readBytes(input, length));
+            int magic = input.readInt();
+            if (magic == 0x524d5332) {
+                File[] files = root.listFiles();
+                String prefix = base + ".";
+                if (files != null) {
+                    if (io.exists(path(".rms"))) io.delete(path(".rms"));
+                    for (File candidate : files) {
+                        if (candidate.isFile() && candidate.getName().startsWith(prefix) && !candidate.getName().equals(base + ".txn")) {
+                            io.delete(candidate);
+                        }
+                    }
+                }
+                io.delete(transaction);
+            } else {
+                if (magic != 0x524d5331) throw new IOException("Invalid RMS transaction");
+                byte[] nextMetadata = readBytes(input, input.readInt());
+                boolean committed = io.exists(path(".rms")) && Arrays.equals(io.read(path(".rms")), nextMetadata);
+                int count = input.readInt();
+                if (count < 0 || count > 1000000) throw new IOException("Invalid RMS transaction count");
+                Map<Integer, byte[]> previousRecords = new HashMap<Integer, byte[]>();
+                for (int i = 0; i < count; i++) {
+                    int id = input.readInt(), length = input.readInt();
+                    if (id <= 0 || length < -1 || previousRecords.containsKey(id)) throw new IOException("Invalid RMS transaction record");
+                    previousRecords.put(id, length == -1 ? null : readBytes(input, length));
+                }
+                if (input.available() != 0) throw new IOException("Trailing RMS transaction data");
+                if (!committed) for (Map.Entry<Integer, byte[]> entry : previousRecords.entrySet()) {
+                    if (entry.getValue() == null) io.delete(path("." + entry.getKey()));
+                    else io.writeAtomic(path("." + entry.getKey()), entry.getValue());
+                }
+                io.delete(transaction);
             }
-            if (input.available() != 0) throw new IOException("Trailing RMS transaction data");
-            if (!committed) for (Map.Entry<Integer, byte[]> entry : previousRecords.entrySet()) {
-                if (entry.getValue() == null) io.delete(path("." + entry.getKey()));
-                else io.writeAtomic(path("." + entry.getKey()), entry.getValue());
-            }
-            io.delete(transaction);
         }
         // An interrupted staging write has never crossed its atomic rename.
         File[] temporary = root.listFiles();

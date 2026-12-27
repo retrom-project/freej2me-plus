@@ -47,6 +47,53 @@ public final class MiniJvmPlatformPlayerTest {
         if (backend.handle.stops != 1 || backend.handle.closes != 1 || player.getState() != Player.CLOSED) {
             throw new AssertionError("miniJVM player must forward stop and close operations");
         }
+
+        // Verify natural playback end transitions STARTED -> PREFETCHED, emits END_OF_MEDIA,
+        // allows setLoopCount, and allows replay via start().
+        backend.handle.starts = 0; backend.handle.stops = 0; backend.handle.closes = 0;
+        backend.handle.running = false;
+        Player sfx = new MiniJvmPlatformPlayer(new byte[] { 4, 5, 6 }, "audio/x-wav");
+        final int[] eomEvents = new int[] { 0 };
+        sfx.addPlayerListener(new javax.microedition.media.PlayerListener() {
+            public void playerUpdate(Player p, String event, Object data) {
+                if (javax.microedition.media.PlayerListener.END_OF_MEDIA.equals(event)) eomEvents[0]++;
+            }
+        });
+        sfx.start();
+        if (sfx.getState() != Player.STARTED || backend.handle.starts != 1) {
+            throw new AssertionError("SFX must enter STARTED on start()");
+        }
+        backend.handle.running = false;
+        if (sfx.getState() != Player.PREFETCHED) {
+            throw new AssertionError("SFX must transition back to PREFETCHED after natural end");
+        }
+        if (eomEvents[0] != 1) {
+            throw new AssertionError("END_OF_MEDIA must be delivered once on natural end, got " + eomEvents[0]);
+        }
+        sfx.setLoopCount(2);
+        sfx.start();
+        if (sfx.getState() != Player.STARTED || backend.handle.starts != 2 || backend.handle.loopCount != 2) {
+            throw new AssertionError("SFX must replay cleanly after natural end");
+        }
+        // Verify background watcher delivers END_OF_MEDIA without holding the player monitor.
+        final boolean[] heldLock = new boolean[] { true };
+        final java.util.concurrent.CountDownLatch asyncEom = new java.util.concurrent.CountDownLatch(1);
+        sfx.addPlayerListener(new javax.microedition.media.PlayerListener() {
+            public void playerUpdate(Player p, String event, Object data) {
+                if (javax.microedition.media.PlayerListener.END_OF_MEDIA.equals(event)) {
+                    heldLock[0] = Thread.holdsLock(p);
+                    asyncEom.countDown();
+                }
+            }
+        });
+        backend.handle.running = false;
+        if (!asyncEom.await(2000L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            throw new AssertionError("Background watcher did not emit END_OF_MEDIA");
+        }
+        if (heldLock[0]) {
+            throw new AssertionError("Background watcher invoked PlayerListener while holding player monitor");
+        }
+        sfx.close();
     }
 
     private static final class FakeBackend implements MiniJvmAudioBackend {
@@ -62,14 +109,15 @@ public final class MiniJvmPlatformPlayerTest {
         int starts;
         int stops;
         int volume;
-        public void start() { starts++; }
-        public void stop() { stops++; }
-        public void close() { closes++; }
+        boolean running;
+        public void start() { starts++; running = true; }
+        public void stop() { stops++; running = false; }
+        public void close() { closes++; running = false; }
         public void setLoopCount(int count) { loopCount = count; }
         public long setMediaTime(long value) { return value; }
         public long getMediaTime() { return 0; }
         public long getDuration() { return 1; }
-        public boolean isRunning() { return starts > stops; }
+        public boolean isRunning() { return running; }
         public void setVolume(int level) { volume = level; }
     }
 }

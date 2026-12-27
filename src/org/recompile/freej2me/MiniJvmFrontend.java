@@ -16,8 +16,11 @@ import java.awt.event.KeyListener;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
 import java.awt.event.MouseMotionListener;
+import java.awt.image.BufferedImage;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import org.recompile.mobile.Mobile;
 import org.recompile.mobile.MobilePlatform;
@@ -215,6 +218,107 @@ public final class MiniJvmFrontend
 		{
 			platform.resizeLCD(Mobile.lcdWidth, Mobile.lcdHeight);
 		}
+		int targetW = displayWidth(Mobile.lcdWidth, Mobile.lcdHeight, Mobile.rotateDisplay);
+		int targetH = displayHeight(Mobile.lcdWidth, Mobile.lcdHeight, Mobile.rotateDisplay);
+		if (lcd != null && (lcd.getWidth() != targetW || lcd.getHeight() != targetH))
+		{
+			lcd.setSize(targetW, targetH);
+		}
+		if (frame != null && (frame.getWidth() != targetW || frame.getHeight() != targetH))
+		{
+			frame.setSize(targetW, targetH);
+		}
+	}
+
+	static int displayWidth(int lcdWidth, int lcdHeight, int rotation)
+	{
+		return (rotation == 90 || rotation == 270) ? lcdHeight : lcdWidth;
+	}
+
+	static int displayHeight(int lcdWidth, int lcdHeight, int rotation)
+	{
+		return (rotation == 90 || rotation == 270) ? lcdWidth : lcdHeight;
+	}
+
+	static int[] mapPointerCoords(int x, int y, int dispW, int dispH, int lcdW, int lcdH, int rotation)
+	{
+		int safeDispW = Math.max(1, dispW);
+		int safeDispH = Math.max(1, dispH);
+		int clampedX = Math.max(0, Math.min(safeDispW - 1, x));
+		int clampedY = Math.max(0, Math.min(safeDispH - 1, y));
+		int lx;
+		int ly;
+		if (rotation == 90)
+		{
+			lx = clampedY * lcdW / safeDispH;
+			ly = (safeDispW - 1 - clampedX) * lcdH / safeDispW;
+		}
+		else if (rotation == 180)
+		{
+			lx = (safeDispW - 1 - clampedX) * lcdW / safeDispW;
+			ly = (safeDispH - 1 - clampedY) * lcdH / safeDispH;
+		}
+		else if (rotation == 270)
+		{
+			lx = (safeDispH - 1 - clampedY) * lcdW / safeDispH;
+			ly = clampedX * lcdH / safeDispW;
+		}
+		else
+		{
+			lx = clampedX * lcdW / safeDispW;
+			ly = clampedY * lcdH / safeDispH;
+		}
+		lx = Math.max(0, Math.min(Math.max(0, lcdW - 1), lx));
+		ly = Math.max(0, Math.min(Math.max(0, lcdH - 1), ly));
+		return new int[] { lx, ly };
+	}
+
+	static BufferedImage rotateImage(BufferedImage src, int rotation, BufferedImage scratch, int[] srcBuf, int[] dstBuf)
+	{
+		if (rotation == 0) { return src; }
+		int w = src.getWidth();
+		int h = src.getHeight();
+		int dstW = displayWidth(w, h, rotation);
+		int dstH = displayHeight(w, h, rotation);
+		BufferedImage out = (scratch != null && scratch.getWidth() == dstW && scratch.getHeight() == dstH)
+				? scratch
+				: new BufferedImage(dstW, dstH, BufferedImage.TYPE_INT_ARGB);
+		int count = w * h;
+		int[] s = (srcBuf != null && srcBuf.length >= count) ? srcBuf : new int[count];
+		int[] d = (dstBuf != null && dstBuf.length >= count) ? dstBuf : new int[count];
+		src.getRGB(0, 0, w, h, s, 0, w);
+		if (rotation == 90)
+		{
+			for (int sy = 0; sy < h; sy++)
+			{
+				int dx = h - 1 - sy;
+				int sRow = sy * w;
+				for (int sx = 0; sx < w; sx++)
+				{
+					d[sx * dstW + dx] = s[sRow + sx];
+				}
+			}
+		}
+		else if (rotation == 180)
+		{
+			for (int i = 0; i < count; i++)
+			{
+				d[count - 1 - i] = s[i];
+			}
+		}
+		else if (rotation == 270)
+		{
+			for (int sy = 0; sy < h; sy++)
+			{
+				int sRow = sy * w;
+				for (int sx = 0; sx < w; sx++)
+				{
+					d[(w - 1 - sx) * dstW + sy] = s[sRow + sx];
+				}
+			}
+		}
+		out.setRGB(0, 0, dstW, dstH, d, 0, dstW);
+		return out;
 	}
 
 	private int mobileKeyIndex(int awtKeyCode)
@@ -231,18 +335,36 @@ public final class MiniJvmFrontend
 
 	private void installInputHandlers()
 	{
+		final Set<Integer> heldKeys = new HashSet<Integer>();
 		lcd.addKeyListener(new KeyListener()
 		{
 			public void keyPressed(KeyEvent event)
 			{
+				if (Mobile.isPaused)
+				{
+					synchronized (heldKeys) { heldKeys.clear(); }
+					return;
+				}
 				int key = mobileKeyIndex(event.getKeyCode());
-				if (key != Integer.MIN_VALUE) { MobilePlatform.keyPressed(key); }
+				if (key == Integer.MIN_VALUE) { return; }
+				boolean repeated;
+				synchronized (heldKeys)
+				{
+					repeated = !heldKeys.add(Integer.valueOf(key));
+				}
+				if (repeated) { MobilePlatform.keyRepeated(key); }
+				else { MobilePlatform.keyPressed(key); }
 			}
 
 			public void keyReleased(KeyEvent event)
 			{
 				int key = mobileKeyIndex(event.getKeyCode());
-				if (key != Integer.MIN_VALUE) { MobilePlatform.keyReleased(key); }
+				if (key == Integer.MIN_VALUE) { return; }
+				synchronized (heldKeys)
+				{
+					heldKeys.remove(Integer.valueOf(key));
+				}
+				MobilePlatform.keyReleased(key);
 			}
 
 			public void keyTyped(KeyEvent event) { }
@@ -250,8 +372,16 @@ public final class MiniJvmFrontend
 
 		lcd.addMouseListener(new MouseListener()
 		{
-			public void mousePressed(MouseEvent event) { MobilePlatform.pointerPressed(pointerX(event), pointerY(event)); }
-			public void mouseReleased(MouseEvent event) { MobilePlatform.pointerReleased(pointerX(event), pointerY(event)); }
+			public void mousePressed(MouseEvent event)
+			{
+				int[] p = mapPointer(event);
+				MobilePlatform.pointerPressed(p[0], p[1]);
+			}
+			public void mouseReleased(MouseEvent event)
+			{
+				int[] p = mapPointer(event);
+				MobilePlatform.pointerReleased(p[0], p[1]);
+			}
 			public void mouseClicked(MouseEvent event) { }
 			public void mouseEntered(MouseEvent event) { }
 			public void mouseExited(MouseEvent event) { }
@@ -259,28 +389,47 @@ public final class MiniJvmFrontend
 
 		lcd.addMouseMotionListener(new MouseMotionListener()
 		{
-			public void mouseDragged(MouseEvent event) { MobilePlatform.pointerDragged(pointerX(event), pointerY(event)); }
+			public void mouseDragged(MouseEvent event)
+			{
+				int[] p = mapPointer(event);
+				MobilePlatform.pointerDragged(p[0], p[1]);
+			}
 			public void mouseMoved(MouseEvent event) { }
 		});
 	}
 
-	private int pointerX(MouseEvent event)
+	private int[] mapPointer(MouseEvent event)
 	{
-		return event.getX() * Mobile.lcdWidth / Math.max(1, lcd.getWidth());
-	}
-
-	private int pointerY(MouseEvent event)
-	{
-		return event.getY() * Mobile.lcdHeight / Math.max(1, lcd.getHeight());
+		return mapPointerCoords(event.getX(), event.getY(), lcd.getWidth(), lcd.getHeight(),
+				Mobile.lcdWidth, Mobile.lcdHeight, Mobile.rotateDisplay);
 	}
 
 	private final class LcdCanvas extends Canvas
 	{
+		private BufferedImage rotatedScratch;
+		private int[] rotateSrcBuf;
+		private int[] rotateDstBuf;
+
 		public void paint(Graphics graphics)
 		{
 			if (platform.getLcdFrontbuffer() != null)
 			{
-				graphics.drawImage(platform.getLcdFrontbuffer().getCanvas(), 0, 0, getWidth(), getHeight(), null);
+				BufferedImage source = platform.getLcdFrontbuffer().getCanvas();
+				if (Mobile.rotateDisplay == 0)
+				{
+					graphics.drawImage(source, 0, 0, getWidth(), getHeight(), null);
+				}
+				else
+				{
+					int count = source.getWidth() * source.getHeight();
+					if (rotateSrcBuf == null || rotateSrcBuf.length < count)
+					{
+						rotateSrcBuf = new int[count];
+						rotateDstBuf = new int[count];
+					}
+					rotatedScratch = rotateImage(source, Mobile.rotateDisplay, rotatedScratch, rotateSrcBuf, rotateDstBuf);
+					graphics.drawImage(rotatedScratch, 0, 0, getWidth(), getHeight(), null);
+				}
 			}
 		}
 

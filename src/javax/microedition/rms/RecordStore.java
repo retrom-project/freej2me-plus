@@ -63,7 +63,7 @@ public class RecordStore
 
 	private int version = 0;
 
-	private int nextid = 0;
+	private int nextid = 1;
 
 	private Vector<byte[]> records; // Records contains the actual record data (on DoJa, this saves the scratchPad data for the given index)
 	private Vector<Integer> recordIds; // recordIds contains the id of the record data in the respective "records" position (recordIds[4] = recordId value of records[4] which is != its actual position in the vector)
@@ -110,7 +110,7 @@ public class RecordStore
 		this.suitename = suitename;
 
 		rmsPath = storePath(suitename);
-		rmsFile = rmsPath+"/"+basename+".rms";
+		rmsFile = new File(rmsPath, basename + ".rms").getPath();
 
 		// Check if the record directory exists, if not, create it.
 		try
@@ -240,7 +240,7 @@ public class RecordStore
 
 	public synchronized int addRecord(byte[] data, int offset, int numBytes, int tag) throws RecordStoreException, RecordStoreFullException, SecurityException
 	{
-		Mobile.log(Mobile.LOG_DEBUG, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": " + "> Add Record "+nextid+ " to "+name + " with tag " + tag + ", length " + numBytes + " and data " + (data != null? Arrays.toString(data) : "null"));
+		Mobile.log(Mobile.LOG_DEBUG, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": " + "> Add Record "+nextid+ " to "+name + " with tag " + tag + ", length " + numBytes);
 
 		if(!recordStoreIsOpen) { throw new RecordStoreNotOpenException("Cannot add record, as Record Store is not open"); }
 		if(!Mobile.getPlatform().loader.suitename.equals(this.suitename) && !writablebyothers) { throw new SecurityException("This suite does not have write access to this RecordStore"); }
@@ -322,22 +322,13 @@ public class RecordStore
 		{
 			Mobile.log(Mobile.LOG_DEBUG, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": " + "Deleting RecordStore "+recordStoreName);
 			File folder = new File(storePath(Mobile.getPlatform().loader.suitename));
-			File[] files = folder.listFiles();
-			boolean exists = false; // For checking whether the recordStore exists or not.
-
-			// Delete all files that match the received name (because binary data is saved separately from the RMS)
-			if (files != null)
+			String base = generateBaseName(Mobile.getPlatform().loader.vendorname, recordStoreName);
+			boolean exists = new RecordStoreStorage(folder, base).deleteAll();
+			File legacy = new File(folder, recordStoreName);
+			if (legacy.isFile())
 			{
-				for (File file : files)
-				{
-					if (file.isFile() && file.getName().startsWith(generateBaseName(Mobile.getPlatform().loader.vendorname, recordStoreName)))
-					{
-						exists = true;
-						boolean deleted = file.delete();
-						if (deleted) { Mobile.log(Mobile.LOG_DEBUG, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Deleted " + file.getName()); }
-						else { Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Failed to delete " + file.getName()); }
-					}
-				}
+				exists = true;
+				if (!legacy.delete()) { Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Failed to delete " + legacy.getName()); }
 			}
 
 			// Several older MIDlets replace saves by deleting the store before the
@@ -407,10 +398,11 @@ public class RecordStore
 	{
 		Mobile.log(Mobile.LOG_DEBUG, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": " + "> getRecord(" + recordId + ", " + buffer + ", " + offset + ")");
 		if (!recordStoreIsOpen) { throw new RecordStoreNotOpenException("Cannot get the record of a closed Record Store"); }
-		if(recordId <= 0 || !recordIds.contains(recordId)) { throw new InvalidRecordIDException("getRecord: Invalid Record ID: "+recordId); }
-		if(getRecord(recordIds.indexOf(recordId)).length > buffer.length-offset) { throw new ArrayIndexOutOfBoundsException("Record data won't fit on the provided buffer"); }
-
-		byte[] temp = getRecord(recordIds.indexOf(recordId));
+		int index = recordIds.indexOf(recordId);
+		if(recordId <= 0 || index <= 0) { throw new InvalidRecordIDException("getRecord: Invalid Record ID: "+recordId); }
+		byte[] temp = records.get(index);
+		if (temp == null || temp.length == 0) { return 0; }
+		if (offset < 0 || temp.length > buffer.length - offset) { throw new ArrayIndexOutOfBoundsException("Record data won't fit on the provided buffer"); }
 
 		System.arraycopy(temp, 0, buffer, offset, temp.length);
 
@@ -802,21 +794,21 @@ public class RecordStore
 
 		int[] validRecords = new int[recordIds.size()-1];
 
-		// Building JSON string
+		// Building JSON string with strict RFC 8259 string escaping
 		StringBuilder jsonBuilder = new StringBuilder();
 		jsonBuilder.append("{\n")
-			.append("  \"rmsVersion\": ").append("\""+RMS_VERSION+"\"").append(",\n")
-			.append("  \"rmsDate\": ").append("\""+lastModifiedDate+"\"").append(",\n")
-			.append("  \"ownerVersion\": \"").append(ownerVersion).append("\",\n")
+			.append("  \"rmsVersion\": ").append(escapeJsonString(RMS_VERSION)).append(",\n")
+			.append("  \"rmsDate\": ").append(escapeJsonString(lastModifiedDate)).append(",\n")
+			.append("  \"ownerVersion\": ").append(escapeJsonString(ownerVersion)).append(",\n")
 			.append("  \"otherWrite\": ").append(writablebyothers ? 1 : 0).append(",\n")
 			.append("  \"lastModified\": ").append(lastModified).append(",\n")
 			.append("  \"modificationCount\": ").append(getVersion()).append(",\n")
 			.append("  \"authentication\": ").append(authmode).append(",\n")
-			.append("  \"ownerVendor\": \"").append(vendorname).append("\",\n")
-			.append("  \"password\": \"").append(password).append("\",\n")
-			.append("  \"recordName\": \"").append(recordName).append("\",\n")
-			.append("  \"baseName\": \"").append(basename).append("\",\n")
-			.append("  \"ownerName\": \"").append(suitename).append("\",\n")
+			.append("  \"ownerVendor\": ").append(escapeJsonString(vendorname)).append(",\n")
+			.append("  \"password\": ").append(escapeJsonString(password)).append(",\n")
+			.append("  \"recordName\": ").append(escapeJsonString(recordName)).append(",\n")
+			.append("  \"baseName\": ").append(escapeJsonString(basename)).append(",\n")
+			.append("  \"ownerName\": ").append(escapeJsonString(suitename)).append(",\n")
 			.append("  \"compatibleLastId\": ").append(nextid).append(",\n");
 
 		// Write tags, followed by the record IDs
@@ -868,9 +860,8 @@ public class RecordStore
 			try // Check Record Store File
 			{
 				Mobile.log(Mobile.LOG_DEBUG, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": " + "> Creating New Record Store "+suitename+"/"+basename+".rms");
-				file.createNewFile();
 				version = 1;
-				nextid = records.size(); // Since "records" always receives a dummy record on start, this will safely be 1 as it should.
+				nextid = Math.max(1, records.size()); // Since "records" always receives a dummy record on start, this will safely be 1 as it should.
 				lastModified = System.currentTimeMillis(); // When creating a new empty record, we should save the creation date
 				saveRecordStore();
 			}
@@ -879,71 +870,34 @@ public class RecordStore
 				Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": " + e.getMessage());
 				throw(new RecordStoreException("Problem Opening Record Store (createIfNecessary "+createIfNecessary+"): "+rmsFile));
 			}
+			return;
 		}
 
 		try
 		{
-			Map<String, Object> jsonMap = new HashMap<String, Object>();
-			StringBuilder jsonBuilder = new StringBuilder();
-			FileInputStream fis = new FileInputStream(rmsFile);
-			Scanner scanner = new Scanner(fis);
-			while (scanner.hasNextLine()) { jsonBuilder.append(scanner.nextLine().trim()); }
-
-			scanner.close();
-			fis.close();
-
-			String jsonString = jsonBuilder.toString();
-			// Remove outer braces
-			jsonString = jsonString.substring(1, jsonString.length() - 1).trim();
-
-			// Split by commas to get each entry
-			String[] entries = jsonString.split(",(?![^\\[]*\\])");
-
-			for (String entry : entries)
+			String jsonString = readUtf8File(file.getPath());
+			Map<String, Object> jsonMap = parseJsonObject(jsonString);
+			if (jsonMap.get("lastModified") instanceof Number) { lastModified = ((Number) jsonMap.get("lastModified")).longValue(); }
+			if (jsonMap.get("password") instanceof String) { password = (String) jsonMap.get("password"); }
+			if (jsonMap.get("otherWrite") instanceof Number) { writablebyothers = (((Number) jsonMap.get("otherWrite")).intValue() == 1); }
+			if (jsonMap.get("authentication") instanceof Number) { authmode = ((Number) jsonMap.get("authentication")).intValue(); }
+			if (jsonMap.get("modificationCount") instanceof Number) { version = ((Number) jsonMap.get("modificationCount")).intValue(); }
+			if (jsonMap.get("compatibleLastId") instanceof Number) { nextid = ((Number) jsonMap.get("compatibleLastId")).intValue(); }
+			int maxId = 0;
+			if (jsonMap.get("ids") instanceof List)
 			{
-				// Split at the first colon
-				int colonIndex = entry.indexOf("\":");
-				if (colonIndex != -1)
+				List<?> parsedIds = (List<?>) jsonMap.get("ids");
+				for (int i = 0; i < parsedIds.size(); i++)
 				{
-					String key = entry.substring(1, colonIndex).trim().replace("\"", "");
-					String value = entry.substring(colonIndex+2).trim();
-
-					// Handle different value types
-					if (value.startsWith("\"") && value.endsWith("\""))
-					{
-						// String values
-
-						if(key.equals("lastModified"))  { lastModified = Integer.parseInt(value); } // lastModified date
-						else if(key.equals("password")) { password = value.substring(1, value.length() - 1); } // Retrieve password without quotes
-						// If the json representation expands further, this might have more keys being matched
-					}
-					else if (value.startsWith("[") && value.endsWith("]"))
-					{
-						// Array values
-
-						String arrayContent = value.endsWith("]") ? value.substring(1, value.length() - 1) : value.substring(1, value.length() - 2);
-
-						if(arrayContent.equals("")) { continue; }
-
-						String[] arrayItems = arrayContent.split(",");
-						int[] intArray = new int[arrayItems.length];
-						for (int i = 0; i < intArray.length; i++) { intArray[i] = Integer.parseInt(arrayItems[i].trim()); }
-						if(key.contains("ids"))
-						{
-							for(int i = 0; i < intArray.length; i++) { recordIds.add(intArray[i]); }
-						}
-					}
-					else
-					{
-						// Numerical/boolean values
-						if(key.contains("tag:")) { recordTags.add(Integer.parseInt(value)); }
-						else if(key.equals("otherWrite")) { writablebyothers = (Integer.parseInt(value) == 1); }
-						else if(key.equals("authentication")) { authmode = Integer.parseInt(value); }
-						else if(key.equals("modificationCount")) { version = Integer.parseInt(value); }
-						else if(key.equals("compatibleLastId")) { nextid = Integer.parseInt(value); }
-					}
+					int id = ((Number) parsedIds.get(i)).intValue();
+					if (id > maxId) { maxId = id; }
+					recordIds.add(id);
+					Object tagObj = jsonMap.get("tag:" + id);
+					recordTags.add(tagObj instanceof Number ? ((Number) tagObj).intValue() : 0);
 				}
 			}
+			if (nextid <= maxId) { nextid = maxId + 1; }
+			if (nextid < 1) { nextid = 1; }
 
 			// Throw a security exception if the record is from a different suite and is set to not be accessed by others
 			if(!Mobile.getPlatform().loader.suitename.equals(this.suitename) && authmode != AUTHMODE_ANY) { throw new SecurityException("This suite does not have authorization to access the requested RecordStore:" + name); }
@@ -959,6 +913,7 @@ public class RecordStore
 		}
 		catch (Exception e)
 		{
+			if (nextid < 1) { nextid = Math.max(1, records.size()); }
 			Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Couldn't load recordStore:" + name + " :" + e.getMessage());
 			e.printStackTrace();
 		}
@@ -1064,38 +1019,215 @@ public class RecordStore
 	{
 		try
 		{
-			Map<String, Object> jsonMap = new HashMap<String, Object>();
-			StringBuilder jsonBuilder = new StringBuilder();
-			FileInputStream fis = new FileInputStream(filePath);
-			Scanner scanner = new Scanner(fis);
-			while (scanner.hasNextLine()) { jsonBuilder.append(scanner.nextLine().trim()); }
-
-			scanner.close();
-			fis.close();
-
-			String jsonString = jsonBuilder.toString();
-			jsonString = jsonString.substring(1, jsonString.length() - 1).trim();
-
-			String[] entries = jsonString.split(",(?![^\\[]*\\])");
-
-			for (String entry : entries)
-			{
-				// Split at the first colon
-				int colonIndex = entry.indexOf("\":");
-				if (colonIndex != -1)
-				{
-					String key = entry.substring(1, colonIndex).trim().replace("\"", "");
-					String value = entry.substring(colonIndex+2).trim();
-
-					// Found the actual recordName inside the Store, retrieve it
-					if(key.equals("recordName")) { return value.substring(1, value.length() - 1).trim(); }
-				}
-			}
+			Map<String, Object> jsonMap = parseJsonObject(readUtf8File(filePath));
+			Object recordName = jsonMap.get("recordName");
+			if (recordName instanceof String) { return (String) recordName; }
 		}
 		catch(Exception e) { Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Couldn't return the record Store Name:" + e.getMessage()); }
 
 		Mobile.log(Mobile.LOG_WARNING, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Record does not have a recordName field. Expect bugs!");
 		return null;
+	}
+
+	private static String readUtf8File(String filePath) throws IOException
+	{
+		FileInputStream fis = new FileInputStream(filePath);
+		try
+		{
+			ByteArrayOutputStream bos = new ByteArrayOutputStream();
+			byte[] buf = new byte[4096];
+			int read;
+			while ((read = fis.read(buf)) != -1) { bos.write(buf, 0, read); }
+			return new String(bos.toByteArray(), "UTF-8");
+		}
+		finally { fis.close(); }
+	}
+
+	static String escapeJsonString(String value)
+	{
+		String text = value == null ? "" : value;
+		StringBuilder out = new StringBuilder(text.length() + 2);
+		out.append('"');
+		for (int i = 0; i < text.length(); i++)
+		{
+			char ch = text.charAt(i);
+			switch (ch)
+			{
+				case '"': out.append("\\\""); break;
+				case '\\': out.append("\\\\"); break;
+				case '\b': out.append("\\b"); break;
+				case '\f': out.append("\\f"); break;
+				case '\n': out.append("\\n"); break;
+				case '\r': out.append("\\r"); break;
+				case '\t': out.append("\\t"); break;
+				default:
+					if (ch < 0x20)
+					{
+						final String hex = "0123456789abcdef";
+						out.append("\\u00");
+						out.append(hex.charAt((ch >> 4) & 0xF));
+						out.append(hex.charAt(ch & 0xF));
+					}
+					else
+					{
+						out.append(ch);
+					}
+					break;
+			}
+		}
+		out.append('"');
+		return out.toString();
+	}
+
+	static Map<String, Object> parseJsonObject(String json)
+	{
+		if (json == null) { throw new IllegalArgumentException("Null JSON object"); }
+		int[] pos = new int[] { 0 };
+		Map<String, Object> result = readJsonObject(json, pos);
+		skipJsonWs(json, pos);
+		if (pos[0] != json.length())
+		{
+			throw new IllegalArgumentException("Trailing characters after JSON object");
+		}
+		return result;
+	}
+
+	private static Map<String, Object> readJsonObject(String json, int[] pos)
+	{
+		Map<String, Object> result = new HashMap<String, Object>();
+		skipJsonWs(json, pos);
+		if (pos[0] >= json.length() || json.charAt(pos[0]) != '{')
+		{
+			throw new IllegalArgumentException("Expected JSON object");
+		}
+		pos[0]++;
+		skipJsonWs(json, pos);
+		if (pos[0] < json.length() && json.charAt(pos[0]) == '}')
+		{
+			pos[0]++;
+			return result;
+		}
+		while (pos[0] < json.length())
+		{
+			skipJsonWs(json, pos);
+			String key = readJsonString(json, pos);
+			skipJsonWs(json, pos);
+			if (pos[0] >= json.length() || json.charAt(pos[0]) != ':')
+			{
+				throw new IllegalArgumentException("Expected ':' after key");
+			}
+			pos[0]++;
+			skipJsonWs(json, pos);
+			Object val = readJsonValue(json, pos);
+			result.put(key, val);
+			skipJsonWs(json, pos);
+			if (pos[0] >= json.length())
+			{
+				throw new IllegalArgumentException("Unterminated JSON object");
+			}
+			char sep = json.charAt(pos[0]);
+			if (sep == ',') { pos[0]++; continue; }
+			if (sep == '}') { pos[0]++; return result; }
+			throw new IllegalArgumentException("Unexpected char in JSON object: " + sep);
+		}
+		throw new IllegalArgumentException("Unterminated JSON object");
+	}
+
+	private static void skipJsonWs(String s, int[] pos)
+	{
+		while (pos[0] < s.length())
+		{
+			char ch = s.charAt(pos[0]);
+			if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') { pos[0]++; }
+			else { break; }
+		}
+	}
+
+	private static String readJsonString(String s, int[] pos)
+	{
+		if (pos[0] >= s.length() || s.charAt(pos[0]) != '"')
+		{
+			throw new IllegalArgumentException("Expected JSON string");
+		}
+		pos[0]++;
+		StringBuilder sb = new StringBuilder();
+		while (pos[0] < s.length())
+		{
+			char ch = s.charAt(pos[0]++);
+			if (ch == '"') { return sb.toString(); }
+			if (ch == '\\')
+			{
+				if (pos[0] >= s.length()) { throw new IllegalArgumentException("Unterminated escape"); }
+				char esc = s.charAt(pos[0]++);
+				switch (esc)
+				{
+					case '"': sb.append('"'); break;
+					case '\\': sb.append('\\'); break;
+					case '/': sb.append('/'); break;
+					case 'b': sb.append('\b'); break;
+					case 'f': sb.append('\f'); break;
+					case 'n': sb.append('\n'); break;
+					case 'r': sb.append('\r'); break;
+					case 't': sb.append('\t'); break;
+					case 'u':
+						if (pos[0] + 4 > s.length()) { throw new IllegalArgumentException("Bad unicode escape"); }
+						sb.append((char) Integer.parseInt(s.substring(pos[0], pos[0] + 4), 16));
+						pos[0] += 4;
+						break;
+					default:
+						sb.append(esc);
+						break;
+				}
+			}
+			else { sb.append(ch); }
+		}
+		throw new IllegalArgumentException("Unterminated JSON string");
+	}
+
+	private static Object readJsonValue(String s, int[] pos)
+	{
+		if (pos[0] >= s.length()) { throw new IllegalArgumentException("Unexpected end of JSON"); }
+		char ch = s.charAt(pos[0]);
+		if (ch == '"') { return readJsonString(s, pos); }
+		if (ch == '{') { return readJsonObject(s, pos); }
+		if (ch == '[')
+		{
+			pos[0]++;
+			List<Object> list = new ArrayList<Object>();
+			skipJsonWs(s, pos);
+			if (pos[0] < s.length() && s.charAt(pos[0]) == ']')
+			{
+				pos[0]++;
+				return list;
+			}
+			while (pos[0] < s.length())
+			{
+				skipJsonWs(s, pos);
+				list.add(readJsonValue(s, pos));
+				skipJsonWs(s, pos);
+				if (pos[0] >= s.length())
+				{
+					throw new IllegalArgumentException("Unterminated JSON array");
+				}
+				char sep = s.charAt(pos[0]);
+				if (sep == ',') { pos[0]++; continue; }
+				if (sep == ']') { pos[0]++; return list; }
+				throw new IllegalArgumentException("Unexpected char in JSON array: " + sep);
+			}
+			throw new IllegalArgumentException("Unterminated JSON array");
+		}
+		int start = pos[0];
+		while (pos[0] < s.length())
+		{
+			char c = s.charAt(pos[0]);
+			if (c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\r' || c == '\n') { break; }
+			pos[0]++;
+		}
+		String token = s.substring(start, pos[0]);
+		if ("true".equals(token)) { return Boolean.TRUE; }
+		if ("false".equals(token)) { return Boolean.FALSE; }
+		if ("null".equals(token)) { return null; }
+		return Long.valueOf(Long.parseLong(token));
 	}
 
 	public final void deleteOutdatedRecords(String rmsPath, String basename)
@@ -1128,7 +1260,8 @@ public class RecordStore
 		{
 			base64Encoded = Base64Util.encode(name.getBytes("UTF-8"))
 				.toLowerCase()
-				.replace('=', '_');
+				.replace('=', '_')
+				.replace('/', '-');
 		}
 		catch (Exception e) { Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Failed to properly encode the recordStores disk name!"); }
 

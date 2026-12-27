@@ -211,7 +211,7 @@ public class List extends Screen implements Choice
 		{
 			for(int i = 0; i < selectedItems.size(); i++) 
 			{
-				if(i != elementNum) { selectedItems.set(elementNum, false); }
+				if(i != elementNum) { selectedItems.set(i, false); }
 			}
 		}
 
@@ -266,10 +266,11 @@ public class List extends Screen implements Choice
 
 			int itemPadding = Font.fontPadding[Font.screenType];
 			int itemHeight = Font.getDefaultFont().getHeight();
+			int rowHeight = itemHeight + itemPadding;
 			int imagePadding = Font.getDefaultFont().getHeight()/4;
 
 			int ah = height - itemPadding; // allowed height
-			int max = Math.max(1, (int) Math.floor(ah / (itemHeight-itemPadding))); // max items per page (minimum of 1)
+			int max = Math.max(1, (int) Math.floor(ah / rowHeight)); // max items per page (minimum of 1)
 
 			if(items.size()<max) { max = items.size(); }
 		
@@ -291,7 +292,7 @@ public class List extends Screen implements Choice
 				if(currentItem == i)
 				{
 					// Don't touch the edges of the screen, or the border from another item for better spacing
-					graphics.fillRect(x+itemPadding, y, width-2*itemPadding, itemHeight-itemPadding);
+					graphics.fillRect(x+itemPadding, y, width-2*itemPadding, rowHeight);
 					graphics.setColor(Mobile.lcduiBGColor);
 				}
 
@@ -313,11 +314,12 @@ public class List extends Screen implements Choice
 				}
 				
 
-				graphics.drawString(items.get(i).getLabel(), width/2, y, Graphics.HCENTER);
-
-				if(items.get(i) instanceof StringItem)
+				String label = items.get(i).getLabel();
+				String text = (items.get(i) instanceof StringItem) ? ((StringItem)items.get(i)).getText() : null;
+				String displayText = (text != null && !text.isEmpty()) ? text : label;
+				if (displayText != null)
 				{
-					graphics.drawString(((StringItem)items.get(i)).getText(), x+width/2, y, Graphics.HCENTER);
+					graphics.drawString(displayText, x+width/2, y, Graphics.HCENTER);
 				}
 
 				graphics.setColor(Mobile.lcduiTextColor);
@@ -326,7 +328,7 @@ public class List extends Screen implements Choice
 					graphics.drawImage(((ImageItem)items.get(i)).getImage(), x+imagePadding, y, 0);
 				}
 				
-				y += itemHeight-itemPadding;
+				y += rowHeight;
 			}
 		}
 
