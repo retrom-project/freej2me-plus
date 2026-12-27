@@ -75,6 +75,24 @@ public final class MiniJvmPlatformPlayerTest {
         if (sfx.getState() != Player.STARTED || backend.handle.starts != 2 || backend.handle.loopCount != 2) {
             throw new AssertionError("SFX must replay cleanly after natural end");
         }
+        // Verify background watcher delivers END_OF_MEDIA without holding the player monitor.
+        final boolean[] heldLock = new boolean[] { true };
+        final java.util.concurrent.CountDownLatch asyncEom = new java.util.concurrent.CountDownLatch(1);
+        sfx.addPlayerListener(new javax.microedition.media.PlayerListener() {
+            public void playerUpdate(Player p, String event, Object data) {
+                if (javax.microedition.media.PlayerListener.END_OF_MEDIA.equals(event)) {
+                    heldLock[0] = Thread.holdsLock(p);
+                    asyncEom.countDown();
+                }
+            }
+        });
+        backend.handle.running = false;
+        if (!asyncEom.await(2000L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            throw new AssertionError("Background watcher did not emit END_OF_MEDIA");
+        }
+        if (heldLock[0]) {
+            throw new AssertionError("Background watcher invoked PlayerListener while holding player monitor");
+        }
         sfx.close();
     }
 

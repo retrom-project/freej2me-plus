@@ -1063,7 +1063,10 @@ public class RecordStore
 				default:
 					if (ch < 0x20)
 					{
-						out.append(String.format("\\u%04x", (int) ch));
+						final String hex = "0123456789abcdef";
+						out.append("\\u00");
+						out.append(hex.charAt((ch >> 4) & 0xF));
+						out.append(hex.charAt(ch & 0xF));
 					}
 					else
 					{
@@ -1078,9 +1081,20 @@ public class RecordStore
 
 	static Map<String, Object> parseJsonObject(String json)
 	{
-		Map<String, Object> result = new HashMap<String, Object>();
-		if (json == null) { return result; }
+		if (json == null) { throw new IllegalArgumentException("Null JSON object"); }
 		int[] pos = new int[] { 0 };
+		Map<String, Object> result = readJsonObject(json, pos);
+		skipJsonWs(json, pos);
+		if (pos[0] != json.length())
+		{
+			throw new IllegalArgumentException("Trailing characters after JSON object");
+		}
+		return result;
+	}
+
+	private static Map<String, Object> readJsonObject(String json, int[] pos)
+	{
+		Map<String, Object> result = new HashMap<String, Object>();
 		skipJsonWs(json, pos);
 		if (pos[0] >= json.length() || json.charAt(pos[0]) != '{')
 		{
@@ -1090,6 +1104,7 @@ public class RecordStore
 		skipJsonWs(json, pos);
 		if (pos[0] < json.length() && json.charAt(pos[0]) == '}')
 		{
+			pos[0]++;
 			return result;
 		}
 		while (pos[0] < json.length())
@@ -1106,13 +1121,16 @@ public class RecordStore
 			Object val = readJsonValue(json, pos);
 			result.put(key, val);
 			skipJsonWs(json, pos);
-			if (pos[0] >= json.length()) { break; }
+			if (pos[0] >= json.length())
+			{
+				throw new IllegalArgumentException("Unterminated JSON object");
+			}
 			char sep = json.charAt(pos[0]);
 			if (sep == ',') { pos[0]++; continue; }
-			if (sep == '}') { pos[0]++; break; }
+			if (sep == '}') { pos[0]++; return result; }
 			throw new IllegalArgumentException("Unexpected char in JSON object: " + sep);
 		}
-		return result;
+		throw new IllegalArgumentException("Unterminated JSON object");
 	}
 
 	private static void skipJsonWs(String s, int[] pos)
@@ -1171,6 +1189,7 @@ public class RecordStore
 		if (pos[0] >= s.length()) { throw new IllegalArgumentException("Unexpected end of JSON"); }
 		char ch = s.charAt(pos[0]);
 		if (ch == '"') { return readJsonString(s, pos); }
+		if (ch == '{') { return readJsonObject(s, pos); }
 		if (ch == '[')
 		{
 			pos[0]++;
@@ -1186,13 +1205,16 @@ public class RecordStore
 				skipJsonWs(s, pos);
 				list.add(readJsonValue(s, pos));
 				skipJsonWs(s, pos);
-				if (pos[0] >= s.length()) { break; }
+				if (pos[0] >= s.length())
+				{
+					throw new IllegalArgumentException("Unterminated JSON array");
+				}
 				char sep = s.charAt(pos[0]);
 				if (sep == ',') { pos[0]++; continue; }
-				if (sep == ']') { pos[0]++; break; }
+				if (sep == ']') { pos[0]++; return list; }
 				throw new IllegalArgumentException("Unexpected char in JSON array: " + sep);
 			}
-			return list;
+			throw new IllegalArgumentException("Unterminated JSON array");
 		}
 		int start = pos[0];
 		while (pos[0] < s.length())
@@ -1238,7 +1260,8 @@ public class RecordStore
 		{
 			base64Encoded = Base64Util.encode(name.getBytes("UTF-8"))
 				.toLowerCase()
-				.replace('=', '_');
+				.replace('=', '_')
+				.replace('/', '-');
 		}
 		catch (Exception e) { Mobile.log(Mobile.LOG_ERROR, RecordStore.class.getPackage().getName() + "." + RecordStore.class.getSimpleName() + ": Failed to properly encode the recordStores disk name!"); }
 

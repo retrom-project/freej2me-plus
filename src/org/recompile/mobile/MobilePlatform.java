@@ -968,6 +968,10 @@ public class MobilePlatform
 		}
 
 		appTerminated = true;
+		if (isMiniJvm)
+		{
+			System.out.println("[j2me-web] MIDLET_EXIT_REQUESTED");
+		}
 
 		painter.run();
 	}

@@ -43,8 +43,8 @@ public final class MiniJvmRecordStoreTest {
         store.closeRecordStore();
         RecordStore.deleteRecordStore(name);
 
-        // Special characters in store name (quotes, backslash, comma, brackets, newline) must round-trip valid JSON.
-        String special = "save\"\\,a[1,2]\nend";
+        // Special characters in store name (quotes, backslash, comma, brackets, newline, control char, Base64 '/' bytes)
+        String special = "save\"\\,a[1,2]\n\u0001???end";
         RecordStore specialStore = RecordStore.openRecordStore(special, true);
         int sid = specialStore.addRecord(new byte[] {42, 43}, 0, 2);
         long savedTime = specialStore.getLastModified();
@@ -59,6 +59,20 @@ public final class MiniJvmRecordStoreTest {
         }
         specialStore.closeRecordStore();
         RecordStore.deleteRecordStore(special);
+
+        // Verify strict JSON parsing rejects truncated JSON and supports nested objects.
+        java.lang.reflect.Method parseJson = RecordStore.class.getDeclaredMethod("parseJsonObject", String.class);
+        parseJson.setAccessible(true);
+        java.util.Map<?, ?> nested = (java.util.Map<?, ?>) parseJson.invoke(null, "{\"extra\":{\"a\":1},\"recordName\":\"ok\"}");
+        if (!"ok".equals(nested.get("recordName"))) throw new AssertionError("Nested JSON object parsing failed");
+        for (String badJson : new String[] { "{\"rmsVersion\":\"1.0.0\",\"ids\":[1", "{\"a\":1", "{\"a\":1} trailing" }) {
+            boolean rejected = false;
+            try { parseJson.invoke(null, badJson); }
+            catch (java.lang.reflect.InvocationTargetException expected) {
+                if (expected.getCause() instanceof IllegalArgumentException) rejected = true;
+            }
+            if (!rejected) throw new AssertionError("Malformed JSON accepted: " + badJson);
+        }
 
         // Create -> close -> delete -> reopen -> addRecord must always assign 1-based record IDs (never 0).
         RecordStore recreated = RecordStore.openRecordStore("down", true);

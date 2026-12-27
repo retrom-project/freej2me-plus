@@ -181,18 +181,39 @@ public final class MiniJvmPlatformPlayer implements Player {
         notifyListeners(PlayerListener.END_OF_MEDIA, Long.valueOf(handle.getMediaTime()));
     }
 
+    private void pollEndOfMedia() {
+        PlayerListener[] snapshot = null;
+        Long mediaTime = null;
+        synchronized (this) {
+            if (state != Player.STARTED || handle.isRunning()) return;
+            state = Player.PREFETCHED;
+            unregisterWatcher(this);
+            mediaTime = Long.valueOf(handle.getMediaTime());
+            if (!listeners.isEmpty()) {
+                snapshot = new PlayerListener[listeners.size()];
+                listeners.copyInto(snapshot);
+            }
+        }
+        if (snapshot != null) {
+            for (int i = 0; i < snapshot.length; i++) {
+                try { snapshot[i].playerUpdate(this, PlayerListener.END_OF_MEDIA, mediaTime); }
+                catch (Throwable ignored) { }
+            }
+        }
+    }
+
     private static void registerWatcher(MiniJvmPlatformPlayer player) {
         synchronized (WATCHER_LOCK) {
             if (!WATCHED_PLAYERS.contains(player)) {
                 WATCHED_PLAYERS.add(player);
             }
             if (!watcherStarted) {
-                watcherStarted = true;
                 Thread thread = new Thread(new Runnable() {
                     public void run() { watchEndOfMediaLoop(); }
                 }, "j2me-audio-eom");
-                thread.setDaemon(true);
+                try { thread.setDaemon(true); } catch (Throwable ignored) { }
                 thread.start();
+                watcherStarted = true;
             }
             WATCHER_LOCK.notifyAll();
         }
@@ -216,9 +237,7 @@ public final class MiniJvmPlatformPlayer implements Player {
             }
             for (int i = 0; i < snapshot.length; i++) {
                 try {
-                    synchronized (snapshot[i]) {
-                        snapshot[i].syncPlaybackState();
-                    }
+                    snapshot[i].pollEndOfMedia();
                 } catch (Throwable ignored) { }
             }
             try { Thread.sleep(50L); }
